@@ -1,0 +1,10 @@
+# native/include holds the public C ABI. It must compile as C, so the C++-only
+# modernizations do not apply: `typedef` is the only way to name a struct/enum
+# in C, <stdint.h>/<stddef.h> are the correct spellings there, and a C enum's
+# underlying type is not something the header may constrain without changing
+# the ABI.
+InheritParentConfig: true
+Checks: >
+  -modernize-use-using,
+  -modernize-deprecated-headers,
+  -performance-enum-size

@@ -1,0 +1,17 @@
+# Design notes — working document, deliberately not tracked.
+/plan.md
+
+# Build output
+/native/build/
+/build/
+*.so
+*.o
+
+# Dart/Flutter tool output, in this package and in example/
+.dart_tool/
+
+# Dart tool
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+compile_commands.json

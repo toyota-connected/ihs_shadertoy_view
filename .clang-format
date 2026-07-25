@@ -1,0 +1,5 @@
+# Chromium style, matching the ivi-homescreen tree and the maplibre_view plugin
+# this package is modelled on.
+BasedOnStyle: Chromium
+Standard: c++20
+SortIncludes: CaseSensitive

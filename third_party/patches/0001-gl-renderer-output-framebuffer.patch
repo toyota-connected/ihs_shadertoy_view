@@ -1,0 +1,61 @@
+Subject: [PATCH] gl_renderer: let the host choose the Image pass framebuffer
+
+GlRenderer::RenderPass hard-binds framebuffer 0 for the Image pass, so the
+renderer can only ever draw to the window-system default framebuffer. That
+rules out every offscreen host: rendering into a dma-buf for zero-copy export,
+into an FBO for readback, or into a texture for compositing. It is worse than a
+limitation on a surfaceless EGL context, which has no default framebuffer at
+all — binding 0 there renders to nothing.
+
+Add SetOutputFramebuffer(GLuint), defaulting to 0 so existing swapchain hosts
+are unaffected, and bind that instead. Buffer A..D stay renderer-owned.
+
+This is the change shadertoy_view (an ivi-homescreen platform-view plugin)
+needs to have the Image pass draw straight into the dma-buf it hands the
+compositor, with no intermediate copy.
+
+Signed-off-by: Joel Winarske <joel.winarske@linux.com>
+---
+--- a/include/shadertoy/gl_renderer.hpp
++++ b/include/shadertoy/gl_renderer.hpp
+@@ -52,8 +52,20 @@
+   /// fall back to a black stub.
+   void SetMediaDir(std::string dir) { media_dir_ = std::move(dir); }
+ 
++  /// Framebuffer the Image pass draws into.  Defaults to 0, the window-system
++  /// default framebuffer, which is what a swapchain host wants.  A host that
++  /// renders offscreen — into a dma-buf it exports, an FBO it reads back, a
++  /// texture it composites — sets its own FBO here instead, and the Image pass
++  /// targets that directly with no intermediate copy.  Buffer A..D remain
++  /// renderer-owned regardless.
++  ///
++  /// Note that a surfaceless EGL context has no default framebuffer at all, so
++  /// an offscreen host MUST set one: leaving it 0 renders to nothing.
++  void SetOutputFramebuffer(GLuint fbo) noexcept { output_fbo_ = fbo; }
++
+   /// Draw one frame.  inputs.res_x/res_y must be the destination framebuffer
+-  /// size; the Image pass renders into the currently bound framebuffer (0).
++  /// size; the Image pass renders into the framebuffer named by
++  /// SetOutputFramebuffer (0 by default).
+   void Render(const ShaderInputs& inputs) noexcept;
+ 
+   /// Provide a custom audio input for kAudio channels (e.g. a non-microphone
+@@ -119,6 +131,7 @@
+       tex_dims_;           // GL texture id → iChannelResolution (w,h,depth)
+   std::string media_dir_;  // base dir for resolving Shadertoy media src paths
+   GLuint vao_ = 0;
++  GLuint output_fbo_ = 0;  // Image pass target; 0 = default framebuffer
+   GLuint dummy_tex_ = 0;
+   GLuint dummy_cube_ = 0;
+   GLuint audio_tex_ = 0;  // 512x2 R8 FFT/waveform texture (0 until audio runs)
+--- a/src/gl_renderer.cpp
++++ b/src/gl_renderer.cpp
+@@ -400,7 +400,7 @@
+ 
+ void GlRenderer::RenderPass(const PassGL& p, const ShaderInputs& in) noexcept {
+   if (p.target_buffer < 0) {
+-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    glBindFramebuffer(GL_FRAMEBUFFER, output_fbo_);
+     // Shadertoy ignores the Image pass's alpha and always presents an opaque
+     // frame.  Clear the destination alpha to 1 and mask alpha writes so the
+     // compositor never blends the window with whatever is behind it.

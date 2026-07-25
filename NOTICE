@@ -1,0 +1,34 @@
+shadertoy_view
+Copyright 2026 Joel Winarske
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+------------------------------------------------------------------------------
+This product includes software developed at Toyota Connected North America.
+
+Portions of native/src/ are derived from the maplibre_view plugin
+(Copyright 2026 Toyota Connected North America, Apache-2.0). Files carrying a
+Toyota Connected copyright line note the derivation in their header comment:
+
+  native/src/standard_codec.h   adapted verbatim in structure from
+                                maplibre_view's decode-only StandardMessageCodec
+                                reader.
+  native/src/dmabuf_ring.cc     the gbm-import ring (dma-buf imported AS a GL
+                                texture and rendered into, rather than a GL
+                                texture exported to a dma-buf) follows
+                                maplibre_view's gl_map_renderer.cc.
+  native/src/stv_gl_engine.cc   the single-engine-thread / N-views structure
+                                follows maplibre_view's gl_map_engine.cc.
+
+------------------------------------------------------------------------------
+This product depends on, but does not redistribute, the following:
+
+  ivi-homescreen (ihs_shared, ihs/platform_view.h)
+      Copyright 2026 Toyota Connected North America — Apache-2.0
+
+  shadertoy-cxx
+      Copyright (c) 2026 shadertoy-cxx contributors — MIT
+
+  stb_image (vendored by shadertoy-cxx)
+      Public domain / MIT
+------------------------------------------------------------------------------

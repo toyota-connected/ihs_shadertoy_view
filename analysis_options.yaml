@@ -1,0 +1,12 @@
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    - prefer_final_locals
+    - unawaited_futures
+
+analyzer:
+  errors:
+    # The FFI bindings mirror the C ABI names exactly (stv_set_shader_source and
+    # friends), which is what makes them checkable against stv_api.h by eye.
+    non_constant_identifier_names: ignore

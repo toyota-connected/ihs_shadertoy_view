@@ -1,0 +1,22 @@
+name: shadertoy_view
+description: >
+  Shadertoy shaders as an ivi-homescreen platform view. Renders single- and
+  multi-pass Image shaders with shadertoy-cxx directly into a dma-buf the
+  compositor imports (zero copy), published through the ihs_pv ABI by a
+  native-assets hook-built engine (libshadertoy_view.so).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.12.0
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.0
+  code_assets: ^1.0.0
+  hooks: ^1.0.2
+
+dev_dependencies:
+  flutter_lints: ^5.0.0

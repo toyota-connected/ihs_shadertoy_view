@@ -1,0 +1,55 @@
+# Checks run (in fix mode) before every commit.
+#
+# Excluded, with reasons:
+#   *-vararg                       the C ABI and std::snprintf diagnostics are
+#                                  varargs by construction.
+#   *-easily-swappable-parameters  the ihs_pv callback signatures are fixed by
+#                                  the ABI; they cannot be restructured.
+#   *-magic-numbers                EGL/GL/DRM enumerants and fourcc constants.
+#   *-reinterpret-cast             required to carry a view id through the ABI's
+#                                  void* user_data and to cast EGL/gbm handles.
+#   *-non-private-member-variables-in-classes  plain aggregate structs.
+#   misc-include-cleaner           wants the exact defining header for every
+#                                  EGL/GL/gbm enumerant; the umbrella headers
+#                                  (EGL/egl.h, gbm.h) are the supported way to
+#                                  include them.
+#   cert-err33-c                   fires on every std::fprintf diagnostic. File
+#                                  descriptors are the return value that
+#                                  actually matters here and they go through
+#                                  CloseFd, which discards deliberately.
+#   *-avoid-unchecked-container-access  every std::array/std::string index in
+#                                  the file, all of them already bounds-guarded.
+#   *-pro-bounds-array-to-pointer-decay  required to hand a std::array to the
+#                                  C EGL/gbm entry points.
+Checks: >
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  cppcoreguidelines-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -cert-err33-c,
+  -cert-err58-cpp,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -misc-include-cleaner,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -misc-non-private-member-variables-in-classes,
+  -modernize-use-trailing-return-type,
+  -readability-magic-numbers,
+  -readability-identifier-length
+
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*/native/(src|include)/.*'
+FormatStyle: file
