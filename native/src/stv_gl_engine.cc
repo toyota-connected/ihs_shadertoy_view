@@ -129,6 +129,9 @@ bool LoadProgramFromPath(const std::string& path,
   return true;
 }
 
+// Forward declaration so Renderable can name the view state it inspects.
+struct ViewState;
+
 // Telemetry and the last diagnostic, shared between the engine thread (which
 // writes) and any thread calling the control ABI (which reads).
 struct SharedState {
@@ -156,8 +159,11 @@ struct ViewState {
 
   bool suspended{false};
   bool ring_dirty{true};
-  // Set when the ring could not be built or a shader never compiled: the view
-  // stays alive but produces nothing, with the reason already logged.
+  // Set when the ring could not be built at the current size. NOT a permanent
+  // state: a resize or a renegotiation sets ring_dirty again, which is the
+  // signal to retry. Latching this would strand a view forever on a transient
+  // failure — and the first size a platform view is created at is routinely
+  // not one a ring can be built at.
   bool inert{false};
   bool has_program{false};
   // Submit failures are logged once per view; a mode switch can fail every
@@ -174,6 +180,25 @@ struct ViewState {
 
   std::shared_ptr<SharedState> shared;
 };
+
+// Is there any point servicing @state this pass?
+bool Renderable(const ViewState& state) {
+  // Parked outside the composited scene: no clock, no GPU.
+  if (state.suspended) {
+    return false;
+  }
+  // No size yet. A platform view is created before layout runs, so there is
+  // nothing meaningful to allocate a ring for until the first resize.
+  if (state.width == 0 || state.height == 0) {
+    return false;
+  }
+  // A previous ring build failed. Retry only once something has changed;
+  // otherwise this would re-attempt, and re-log, every frame.
+  if (state.inert && !state.ring_dirty) {
+    return false;
+  }
+  return true;
+}
 
 }  // namespace
 
@@ -498,6 +523,14 @@ void StvGlEngine::Impl::RenderView(ViewState& state) const {
   state.ring.SetReleaseFence(slot, release_fence);
 
   ++state.frame;
+  if (state.frame == 1) {
+    // One line per view confirming the whole path came up: the ring built, the
+    // shader rendered into it, and the compositor accepted the buffer. Silence
+    // here is the symptom to look for when a view stays black.
+    std::fprintf(stderr, "%s view %d: first frame submitted, %ux%u, %s sync\n",
+                 kTag, state.id, buffer.width, buffer.height,
+                 release_fence >= 0 ? "explicit" : "implicit");
+  }
   if (delta > 0.0) {
     // Exponential smoothing; a single slow frame should not swing the readout.
     constexpr double kSmoothing = 0.1;
@@ -575,7 +608,7 @@ void StvGlEngine::Impl::ThreadMain() {
     auto next_wake = now + kIdleWait;
     for (const std::unique_ptr<ViewState>& view : views) {
       ViewState& state = *view;
-      if (state.suspended || state.inert) {
+      if (!Renderable(state)) {
         continue;
       }
       if (now >= state.next_deadline) {
@@ -686,26 +719,28 @@ void StvGlEngine::AddView(IhsPlatformView* view,
     ViewState& ref = *state;
     impl->views.push_back(std::move(state));
 
-    // The ring has to exist before the first compile, because SetProgram needs
-    // the context current — which it already is on this thread.
-    if (impl->EnsureRing(ref)) {
-      shadertoy::ShaderProgram program;
-      int32_t io_result = STV_OK;
-      if (!config.shader_path.empty()) {
-        std::string error;
-        if (!LoadProgramFromPath(config.shader_path, program, &error)) {
-          io_result = STV_ERR_IO;
-          std::fprintf(stderr, "%s view %d: %s\n", kTag, id, error.c_str());
-        }
-      } else {
-        program = shadertoy::MakeSinglePass(
-            config.shader_source.empty()
-                ? std::string(shadertoy::DefaultImageShader())
-                : config.shader_source);
+    // Compile now: SetProgram needs a current GL context, which this thread
+    // has, and nothing else. It deliberately does NOT wait for the ring —
+    // a platform view is created before layout has run, so the size is usually
+    // still 0 here and the ring cannot be built until the first resize. Gating
+    // the compile on the ring would leave the view with no program even after
+    // it later got a valid size.
+    shadertoy::ShaderProgram program;
+    int32_t io_result = STV_OK;
+    if (!config.shader_path.empty()) {
+      std::string error;
+      if (!LoadProgramFromPath(config.shader_path, program, &error)) {
+        io_result = STV_ERR_IO;
+        std::fprintf(stderr, "%s view %d: %s\n", kTag, id, error.c_str());
       }
-      plugin_shadertoy_view::StvGlEngine::Impl::ApplyProgram(ref, program,
-                                                             io_result);
+    } else {
+      program = shadertoy::MakeSinglePass(
+          config.shader_source.empty()
+              ? std::string(shadertoy::DefaultImageShader())
+              : config.shader_source);
     }
+    plugin_shadertoy_view::StvGlEngine::Impl::ApplyProgram(ref, program,
+                                                           io_result);
   });
 }
 

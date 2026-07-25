@@ -18,6 +18,8 @@
 // the registry's per-view callbacks onto the shared GL engine. Dart dlopens
 // this library and calls stv_register_ihs_pv() once before the first view.
 
+#include <drm_fourcc.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -154,6 +156,19 @@ bool Negotiate(IhsPlatformView* view, bool needs_alpha, IhsPvGrant& grant) {
                  grant.granted_kind);
     return false;
   }
+
+  // A requirement with an empty format list means "any format the backend
+  // offers", and the grant is documented to carry the chosen fourcc. In
+  // practice it can come back zeroed — the backend never picked one. gbm will
+  // happily allocate against a zero fourcc, but eglCreateImageKHR rejects it
+  // with EGL_BAD_MATCH, so the failure surfaces much later and looks like a
+  // driver problem. Choose the format here instead.
+  if (grant.format.fourcc == 0) {
+    grant.format.fourcc =
+        needs_alpha ? DRM_FORMAT_ARGB8888 : DRM_FORMAT_XRGB8888;
+    std::fprintf(stderr, "%s the grant named no format; using %s\n", kTag,
+                 needs_alpha ? "ARGB8888" : "XRGB8888");
+  }
   return true;
 }
 
@@ -260,8 +275,13 @@ int ShadertoyFactory(const IhsPvCreateInfo* info,
 
   // The create rect is in logical pixels; the resize callback reports physical.
   // Until the first resize arrives, assume a 1:1 ratio.
-  const double logical_width = info->width > 0.0 ? info->width : 1.0;
-  const double logical_height = info->height > 0.0 ? info->height : 1.0;
+  //
+  // A platform view is routinely created before layout has run, so this size is
+  // often 0. Pass that through rather than substituting a placeholder: the
+  // engine reads "no size" as "not renderable yet" and waits for the resize,
+  // whereas a 1x1 stand-in would have it try, and fail, to build a 1x1 ring.
+  const double logical_width = info->width > 0.0 ? info->width : 0.0;
+  const double logical_height = info->height > 0.0 ? info->height : 0.0;
 
   LiveViews()[info->id] =
       ViewRecord{.view = view, .needs_alpha = config.needs_alpha};

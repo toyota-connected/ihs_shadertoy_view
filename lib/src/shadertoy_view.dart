@@ -144,10 +144,26 @@ class _ShadertoyViewState extends State<ShadertoyView>
           hitTestBehavior: widget.hitTestBehavior,
           gestureRecognizers: widget.gestureRecognizers,
         );
-        return AnimatedBuilder(
+        final animated = AnimatedBuilder(
           animation: _repaint,
           child: surface,
           builder: (_, child) => child!,
+        );
+        // Nothing in the platform-view plumbing reports a size change to the
+        // embedder on its own, so the render ring would stay at whatever size
+        // the view was created with. Watch the constraints and forward them.
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (controller is _ShadertoyPlatformViewController) {
+              final size = constraints.biggest;
+              // Deferred: resize dispatches a platform message, which must not
+              // happen while the tree is being laid out.
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => unawaited(controller.resize(size)),
+              );
+            }
+            return animated;
+          },
         );
       },
       onCreatePlatformView: (params) {
@@ -196,8 +212,28 @@ class _ShadertoyPlatformViewController extends PlatformViewController {
   final ShadertoyViewCreatedCallback? _onControllerReady;
 
   ShadertoyController? _controller;
+  Size? _lastSize;
   bool _created = false;
   bool _disposed = false;
+
+  /// Forward a new laid-out size to the embedder, which resizes the compositor
+  /// surface and calls the view's native resize callback — where the render
+  /// ring is rebuilt. Nothing else tells the native side the view's size, so
+  /// without this a resized view keeps rendering at its original resolution.
+  Future<void> resize(Size size) async {
+    if (!_created || _disposed || size == _lastSize) {
+      return;
+    }
+    if (size.width <= 0 || size.height <= 0) {
+      return;
+    }
+    _lastSize = size;
+    await _channel.invokeMethod<void>('resize', <String, dynamic>{
+      'id': _viewId,
+      'width': size.width,
+      'height': size.height,
+    });
+  }
 
   @override
   int get viewId => _viewId;
@@ -224,21 +260,28 @@ class _ShadertoyPlatformViewController extends PlatformViewController {
         .asUint8List(encoded.offsetInBytes, encoded.lengthInBytes);
   }
 
-  /// [size] and [position] are part of the base signature but unused here: the
-  /// registry drives the view's geometry from the Flutter layer and reports it
-  /// back through the native resize callback, so there is nothing to send.
+  /// [size] is the laid-out size of the view. It matters: the embedder has no
+  /// other source for the view's geometry at create time, and a view created
+  /// with no size cannot allocate its render ring until a resize arrives.
+  /// [position] is not sent — the compositor takes the view's position from the
+  /// Flutter layer.
   @override
-  Future<void> create({Size? size, Offset? position}) => _create();
+  Future<void> create({Size? size, Offset? position}) => _create(size);
 
-  Future<void> _create() async {
+  Future<void> _create(Size? size) async {
     if (_created || _disposed) {
       return;
+    }
+    if (size != null) {
+      _lastSize = size;
     }
     await _channel.invokeMethod<dynamic>('create', <String, dynamic>{
       'id': _viewId,
       'viewType': kShadertoyViewType,
       'direction': 0, // LTR
       'hybrid': true,
+      if (size != null) 'width': size.width,
+      if (size != null) 'height': size.height,
       'params': _encodeParams(),
     });
     if (_disposed) {

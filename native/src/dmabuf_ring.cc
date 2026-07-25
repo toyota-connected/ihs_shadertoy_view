@@ -340,8 +340,22 @@ bool DmabufRing::ImportSlot(Slot& slot) {
       create_image_(display_, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT,
                     static_cast<EGLClientBuffer>(nullptr), attribs.data());
   if (slot.image == EGL_NO_IMAGE_KHR) {
-    std::fprintf(stderr, "%s eglCreateImageKHR(dmabuf) failed: 0x%x\n", kTag,
-                 eglGetError());
+    // Print the whole descriptor: an import rejection is almost always a
+    // format/modifier mismatch, and the fourcc and modifier are the only way to
+    // tell which.
+    const uint32_t fourcc_bytes = fourcc_;
+    std::fprintf(stderr,
+                 "%s eglCreateImageKHR(dmabuf) failed: 0x%x — %ux%u fourcc "
+                 "0x%08x '%c%c%c%c' modifier 0x%016llx (gbm reported "
+                 "0x%016llx) stride %u offset %u\n",
+                 kTag, eglGetError(), width_, height_, fourcc_,
+                 static_cast<char>(fourcc_bytes & 0xFF),
+                 static_cast<char>((fourcc_bytes >> 8) & 0xFF),
+                 static_cast<char>((fourcc_bytes >> 16) & 0xFF),
+                 static_cast<char>((fourcc_bytes >> 24) & 0xFF),
+                 static_cast<unsigned long long>(modifier_),
+                 static_cast<unsigned long long>(bo_modifier), slot.stride,
+                 slot.offset);
     return false;
   }
 

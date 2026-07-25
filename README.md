@@ -14,8 +14,8 @@ by Dart through native assets.
 
 | Backend | State |
 |---|---|
-| `wayland-egl` | implemented |
-| `drm-kms-egl` | implemented (uses the shell's gbm device when present) |
+| `wayland-egl` | implemented; **verified running** — four views, zero copies |
+| `drm-kms-egl` | implemented (uses the shell's gbm device when present), untested |
 | `wayland-vulkan` | not implemented — view creation fails with a diagnostic |
 | `drm-kms-vulkan` | not implemented — view creation fails with a diagnostic |
 | `software` | not supported; there is no CPU floor yet |
@@ -23,6 +23,24 @@ by Dart through native assets.
 The EGL path covers both Wayland and DRM/KMS through one producer: the ABI
 abstracts the display path, so the plugin only cares whether
 `ihs_pv_egl_context` answers and whether it was handed a `gbm_device`.
+
+On `wayland-egl` under Mutter, all four views of the example build their rings,
+render, and submit continuously with no submit failures, ring failures, or
+release-fence timeouts. Two things that run surfaced there and are worth knowing:
+
+- **The grant can name no format.** With an empty format list in the
+  requirement — documented as "any the backend offers" —
+  `ihs_pv_negotiate` returns `IHS_PV_OK` with `grant.format.fourcc` left at 0.
+  gbm will allocate against a zero fourcc, but `eglCreateImageKHR` then rejects
+  the import with `EGL_BAD_MATCH`, so the failure surfaces late and reads like a
+  driver fault. The plugin substitutes XRGB8888 (ARGB8888 when `needsAlpha`) and
+  says so. This looks like an ivi-homescreen bug: a grant should carry the
+  format it chose.
+- **Explicit sync was not granted.** The requirement asks for
+  `EXPLICIT_PREFERRED`, but the grant honored implicit sync and
+  `ihs_pv_submit` returns no release fence, so pacing falls to `targetFps`
+  rather than to compositor backpressure. The explicit-sync path is therefore
+  written but not yet exercised on real hardware.
 
 Known gaps, all deliberate at this stage rather than overlooked:
 
