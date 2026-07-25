@@ -1,0 +1,62 @@
+# emb manifest for shadertoy_view.
+#
+#   emb deps --packages ..        install the host build dependencies below
+#   emb build .                   build example/ into an ivi-homescreen bundle
+#   emb build . --arch arm64 --mode release
+#
+# The buildable artifact is the example app under `example/`; this package
+# itself is an FFI plugin, and its native engine (libshadertoy_view.so) is
+# produced by hook/build.dart during the Flutter build, not by emb.
+#
+# NOTE ON ivi-homescreen: the hook links against libihs_shared, and it locates
+# that checkout by walking up from this package looking for `app/ihs-pv` or
+# `app/ivi-homescreen` — the emb workspace layout. Dropping this package at
+# <workspace>/app/shadertoy_view is therefore all the wiring it needs. An
+# out-of-workspace checkout writes the path into `.stv_ihs_dir` instead.
+# Environment variables do NOT work for this: Flutter's hook runner executes
+# build hooks in a sanitized subprocess, so nothing exported in the shell (or
+# declared in an `env:` block here) reaches them.
+id: shadertoy_view
+type: app
+supported_archs: [x86_64, arm64]
+supported_host_types: [fedora, ubuntu]
+
+build:
+  app_path: example
+  archs: [x86_64, arm64]
+  modes: [release]
+  output: bundles
+
+# Host build dependencies for the native engine. `emb deps` coalesces these
+# across packages, filters to what is missing, and installs the union in one
+# transaction.
+#
+# EGL/GLES/gbm/libdrm are the zero-copy dma-buf path itself. PipeWire and ALSA
+# are what shadertoy-cxx probes for microphone capture feeding a shader's audio
+# channels; both are optional at build time — it compiles without them and the
+# audio channels then sample silence — but a target that wants audio-reactive
+# shaders needs at least one present when the engine is built.
+deps:
+  linux:
+    fedora:
+      - pkg-config
+      - cmake
+      - ninja-build
+      - git
+      - mesa-libEGL-devel
+      - mesa-libGLES-devel
+      - mesa-libgbm-devel
+      - libdrm-devel
+      - pipewire-devel
+      - alsa-lib-devel
+    ubuntu:
+      - pkg-config
+      - cmake
+      - ninja-build
+      - git
+      - libegl-dev
+      - libgles2-mesa-dev
+      - libgbm-dev
+      - libdrm-dev
+      - libpipewire-0.3-dev
+      - libasound2-dev

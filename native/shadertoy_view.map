@@ -1,0 +1,19 @@
+/*
+ * Copyright 2026 Joel Winarske
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License").
+ *
+ * Linker version script: the engine exports its C ABI and nothing else.
+ *
+ * CXX_VISIBILITY_PRESET is per-target, so it does not reach the static
+ * libraries linked into this one. Without this script the stb_image symbols
+ * vendored by shadertoy-cxx (stbi_load, stbi_failure_reason, ~44 in total) land
+ * in the dynamic symbol table with default visibility, where they can collide
+ * with the engine's or another plugin's copy of stb_image in the same process.
+ */
+{
+  global:
+    stv_*;
+  local:
+    *;
+};

@@ -1,11 +1,13 @@
 # Design notes — working document, deliberately not tracked.
 /plan.md
 
-# Build output
-/native/build/
-/build/
+# Build output, in this package and in example/
+build/
 *.so
 *.o
+
+# AOT snapshots emb writes next to the app's pubspec.
+libapp.so.*
 
 # Dart/Flutter tool output, in this package and in example/
 .dart_tool/
@@ -15,3 +17,6 @@
 .flutter-plugins
 .flutter-plugins-dependencies
 compile_commands.json
+
+# Local ivi-homescreen path for a checkout outside an emb workspace.
+.stv_ihs_dir

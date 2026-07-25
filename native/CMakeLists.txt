@@ -113,3 +113,14 @@ set_target_properties(shadertoy_view PROPERTIES
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
         OUTPUT_NAME shadertoy_view)
+
+# The visibility preset only covers this target's own objects. shadertoy-cxx is
+# linked in as a static library built without it, so its vendored stb_image
+# symbols would otherwise be re-exported and could collide with another copy of
+# stb_image in the embedder's process. The version script is what actually
+# holds the export surface to stv_*.
+set(STV_VERSION_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/shadertoy_view.map)
+target_link_options(shadertoy_view PRIVATE
+        "-Wl,--version-script=${STV_VERSION_SCRIPT}")
+set_target_properties(shadertoy_view PROPERTIES
+        LINK_DEPENDS ${STV_VERSION_SCRIPT})

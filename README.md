@@ -69,16 +69,73 @@ and move the pin forward.
 
 ## Building
 
-```bash
-export STV_IHS_DIR=/path/to/ivi-homescreen
-export STV_IHS_BUILD_DIR="$STV_IHS_DIR/build"   # must contain shared/libihs_shared.so
+### Finding ivi-homescreen
 
-cd example
-flutter run -d <ivi-homescreen device>
+The build hook links against `libihs_shared`, and it locates that checkout
+**from the filesystem, never from the environment**. Flutter's hook runner
+executes build hooks in a sanitized subprocess, so an `STV_IHS_DIR` exported in
+your shell does not reach the hook — it would appear to work and silently fall
+back. Resolution order:
+
+1. `.stv_ihs_dir` in the package root — a one-line file naming the checkout.
+   Gitignored; this is what an out-of-workspace clone uses.
+2. Walking up from the package, any ancestor containing `app/ihs-pv`,
+   `app/ivi-homescreen`, `ihs-pv`, or `ivi-homescreen`. This is the emb
+   workspace layout, so dropping the package at `<workspace>/app/shadertoy_view`
+   needs no configuration at all.
+
+Whichever matches must also carry a built `libihs_shared.so` under one of
+`build-pv/`, `build/`, `build-drm/`, or `out/`.
+
+### Bundling for ivi-homescreen
+
+```bash
+. <workspace>/setup_env.sh
+./tool/emb_bundle.sh x86_64          # or arm64
 ```
 
-Both variables default to a sibling `ivi-homescreen` checkout with a `build`
-directory, so a conventional workspace layout needs no environment at all.
+That produces `<workspace>/bundles/shadertoy_view-release-<arch>/`, runnable as:
+
+```bash
+LD_LIBRARY_PATH=<bundle>/lib ivi-homescreen -b <bundle>
+```
+
+### emb integration
+
+`emb.yaml` declares the host dependencies and the arch × mode matrix, so
+`emb deps --packages ..` and `emb build .` both work. But **`emb build` alone
+does not currently produce a runnable bundle for this package**, because of two
+gaps in emb's handling of native assets. `tool/emb_bundle.sh` exists to work
+around them and should be deleted once they are fixed.
+
+1. **No `--target-platform`.** `AotBuilder.build` (and `buildAssets`) invoke
+   `flutter build bundle` without one, and Flutter defaults that to
+   `android-arm`. The hooks therefore build code assets for Android:
+   `NativeAssetsManifest.json` is keyed `android_arm` and the library is laid
+   out under `native_assets/jniLibs/lib/armeabi-v7a/`. At runtime the engine
+   looks itself up by the running target (`linux_x64`), finds no entry, and the
+   `@Native` bindings fail to resolve. The fix is to pass
+   `--target-platform=linux-<arch>` derived from the build arch.
+
+2. **Native-asset libraries are not staged.** `BundleBuilder.assemble` copies
+   `flutter_assets`, `libapp.so`, and the engine, so a code asset lands only at
+   `data/flutter_assets/native_assets/linux/`. The manifest resolves it by bare
+   name (`["absolute", "libshadertoy_view.so"]`), which means the loader has to
+   find it — it needs to be copied into the bundle's `lib/` alongside
+   `libflutter_engine.so`.
+
+A third issue is upstream in Flutter rather than emb: its linux code-asset path
+(`cCompilerConfigLinux`) insists on reading the app's `CMakeCache.txt` to match
+the compiler its **GTK desktop** target would use, and requires clang. An
+embedder app has no desktop build, so the script writes a minimal cache to
+satisfy the lookup. Nothing depends on the values — this hook drives its own
+CMake and ignores the compiler config it is handed.
+
+Separately, `emb`'s `AotBuilder._nativeAssets` probes for
+`<build-dir>/native_assets.yaml`; Flutter 3.44 emits `native_assets.json`. That
+flag is consequently never passed. It does not break this package — the engine
+reads `NativeAssetsManifest.json` from the asset bundle at runtime — but the
+probe is dead code as written.
 
 ## Using it
 

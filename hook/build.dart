@@ -13,18 +13,103 @@
 // limitations under the License.
 //
 // Builds native/ into libshadertoy_view.so and publishes it as a bundled
-// CodeAsset. shadertoy-cxx is fetched and pinned by CMake, so the only
-// external requirement is an ivi-homescreen checkout with libihs_shared built:
+// CodeAsset. shadertoy-cxx is fetched and pinned by CMake, so the only external
+// requirement is an ivi-homescreen checkout with libihs_shared already built.
 //
-//   STV_IHS_DIR        = <ivi-homescreen source tree>
-//   STV_IHS_BUILD_DIR  = <its build dir containing shared/libihs_shared.so>
-//
-// Both default to a sibling `ivi-homescreen` checkout with a `build` dir.
+// That checkout is located from the FILESYSTEM, never from the environment.
+// Flutter's hook runner executes this hook in a sanitized subprocess, so an
+// STV_IHS_DIR exported in the calling shell does not arrive here — using it
+// would look like it worked and silently fall back. See _findIhs.
 
 import 'dart:io';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
+
+/// Where an ivi-homescreen checkout can be, relative to an ancestor directory
+/// of this package. `app/…` is the emb workspace layout ($FLUTTER_WORKSPACE);
+/// the bare names cover a plain sibling checkout.
+const List<String> _ihsRelativeCandidates = <String>[
+  'app/ihs-pv',
+  'app/ivi-homescreen',
+  'ihs-pv',
+  'ivi-homescreen',
+];
+
+/// Build directories to try inside a checkout, most specific first. Each must
+/// contain shared/libihs_shared.so for the link to succeed.
+const List<String> _ihsBuildCandidates = <String>[
+  'build-pv',
+  'build',
+  'build-drm',
+  'out',
+];
+
+/// A resolved ivi-homescreen checkout: source tree plus the build directory
+/// holding libihs_shared.
+class _Ihs {
+  const _Ihs(this.sourceDir, this.buildDir);
+
+  final String sourceDir;
+  final String buildDir;
+}
+
+bool _hasIhsHeaders(String dir) =>
+    File('$dir/shared/include/ihs/platform_view.h').existsSync();
+
+bool _hasIhsLibrary(String buildDir) =>
+    Directory('$buildDir/shared').existsSync() &&
+    Directory('$buildDir/shared')
+        .listSync()
+        .whereType<File>()
+        .any((f) => f.uri.pathSegments.last.startsWith('libihs_shared.so'));
+
+/// Find a usable ivi-homescreen checkout, or null.
+///
+/// Walks up from [packageRoot] trying each [_ihsRelativeCandidates] under every
+/// ancestor, so the package works both inside an emb workspace (where it sits
+/// at `<workspace>/app/shadertoy_view` next to `app/ihs-pv`) and beside a plain
+/// checkout. A `.stv_ihs_dir` file in the package root overrides everything,
+/// which is what a checkout living outside any workspace uses.
+_Ihs? _findIhs(String packageRoot) {
+  final candidates = <String>[];
+
+  // Explicit local override: one line naming the checkout. Not tracked in git.
+  final override = File('$packageRoot.stv_ihs_dir');
+  if (override.existsSync()) {
+    final named = override.readAsStringSync().trim();
+    if (named.isNotEmpty) {
+      candidates.add(named);
+    }
+  }
+
+  var dir = Directory(packageRoot).absolute;
+  // The package is typically 1–3 levels below the workspace root; 6 covers a
+  // deep layout without walking to /.
+  for (var depth = 0; depth < 6; depth++) {
+    for (final rel in _ihsRelativeCandidates) {
+      candidates.add('${dir.path}/$rel');
+    }
+    final parent = dir.parent;
+    if (parent.path == dir.path) {
+      break; // reached the filesystem root
+    }
+    dir = parent;
+  }
+
+  for (final source in candidates) {
+    if (!_hasIhsHeaders(source)) {
+      continue;
+    }
+    for (final rel in _ihsBuildCandidates) {
+      final buildDir = '$source/$rel';
+      if (_hasIhsLibrary(buildDir)) {
+        return _Ihs(source, buildDir);
+      }
+    }
+  }
+  return null;
+}
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
@@ -40,19 +125,22 @@ void main(List<String> args) async {
     final pkgRoot = input.packageRoot.toFilePath();
     final nativeRoot = '${pkgRoot}native';
 
-    // flutter does not forward the parent process environment to the hook
-    // subprocess, so fall back to the sibling-checkout layout when unset.
-    final env = Platform.environment;
-    final ihsDir = env['STV_IHS_DIR'] ?? '$pkgRoot../ivi-homescreen';
-    final ihsBuildDir = env['STV_IHS_BUILD_DIR'] ?? '$ihsDir/build';
-
-    if (!File('$ihsDir/shared/include/ihs/platform_view.h').existsSync()) {
+    final ihs = _findIhs(pkgRoot);
+    if (ihs == null) {
       throw StateError(
-        'ivi-homescreen not found at $ihsDir (no shared/include/ihs/'
-        'platform_view.h). Set STV_IHS_DIR, or place a checkout as a sibling '
-        'of this package.',
+        'No ivi-homescreen checkout with libihs_shared built was found near '
+        '$pkgRoot.\n'
+        'Looked for ${_ihsRelativeCandidates.join(", ")} under this package '
+        'and its ancestors, each containing shared/include/ihs/'
+        'platform_view.h and one of '
+        '${_ihsBuildCandidates.join("/")}/shared/libihs_shared.so.\n'
+        'Build ivi-homescreen, or write its path into $pkgRoot.stv_ihs_dir. '
+        'Note that STV_IHS_DIR in your shell will NOT reach this hook — the '
+        'Flutter hook runner does not forward the environment.',
       );
     }
+    stderr.writeln('using ivi-homescreen at ${ihs.sourceDir} '
+        '(libihs_shared from ${ihs.buildDir})');
 
     final buildDir = input.outputDirectory.resolve('cmake/').toFilePath();
     await Directory(buildDir).create(recursive: true);
@@ -64,8 +152,8 @@ void main(List<String> args) async {
         '-S', nativeRoot,
         '-B', buildDir,
         '-DCMAKE_BUILD_TYPE=Release',
-        '-DSTV_IHS_DIR=$ihsDir',
-        '-DSTV_IHS_BUILD_DIR=$ihsBuildDir',
+        '-DSTV_IHS_DIR=${ihs.sourceDir}',
+        '-DSTV_IHS_BUILD_DIR=${ihs.buildDir}',
         if (hasNinja) ...<String>['-G', 'Ninja'],
       ]);
     }
