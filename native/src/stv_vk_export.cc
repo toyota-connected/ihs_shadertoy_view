@@ -129,6 +129,7 @@ bool StvVkExporter::Init(VkInstance instance,
 
 bool StvVkExporter::Create(uint32_t width,
                            uint32_t height,
+                           uint64_t requested_modifier,
                            StvExportImage* out) const {
   if (!ready() || out == nullptr || width == 0 || height == 0) {
     return false;
@@ -153,15 +154,22 @@ bool StvVkExporter::Create(uint32_t width,
   constexpr VkFormatFeatureFlags kNeeded =
       VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
   std::vector<uint64_t> modifiers;
-  modifiers.reserve(modifier_props.size() + 1);
-  for (const auto& candidate : modifier_props) {
-    if (candidate.drmFormatModifierPlaneCount == 1 &&
-        (candidate.drmFormatModifierTilingFeatures & kNeeded) == kNeeded &&
-        candidate.drmFormatModifier != DRM_FORMAT_MOD_LINEAR) {
-      modifiers.push_back(candidate.drmFormatModifier);
+  if (requested_modifier != DRM_FORMAT_MOD_INVALID) {
+    // The grant named one. Offer only that: what the driver would prefer is a
+    // different question from what the compositor can import, and picking for
+    // efficiency here produces a buffer nothing on the other side can read.
+    modifiers.push_back(requested_modifier);
+  } else {
+    modifiers.reserve(modifier_props.size() + 1);
+    for (const auto& candidate : modifier_props) {
+      if (candidate.drmFormatModifierPlaneCount == 1 &&
+          (candidate.drmFormatModifierTilingFeatures & kNeeded) == kNeeded &&
+          candidate.drmFormatModifier != DRM_FORMAT_MOD_LINEAR) {
+        modifiers.push_back(candidate.drmFormatModifier);
+      }
     }
+    modifiers.push_back(DRM_FORMAT_MOD_LINEAR);
   }
-  modifiers.push_back(DRM_FORMAT_MOD_LINEAR);
 
   VkImageDrmFormatModifierListCreateInfoEXT modifier_list{};
   modifier_list.sType =

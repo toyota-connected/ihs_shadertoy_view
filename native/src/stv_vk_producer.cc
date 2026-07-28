@@ -432,9 +432,14 @@ bool StvVkProducer::Impl::EnsureRing() {
     }
   }
 
-  const bool can_export_sync = api.GetSemaphoreFdKHR != nullptr;
+  // Only when the grant honored explicit sync. The ABI specifies an acquire
+  // fence of -1 on an implicit-sync grant, and a registry that was not promised
+  // one does not take ownership of it — passing one anyway leaks a sync_file
+  // per frame.
+  const bool can_export_sync =
+      api.GetSemaphoreFdKHR != nullptr && grant.sync != IHS_PV_SYNC_IMPLICIT;
   for (Slot& slot : slots) {
-    if (!exporter.Create(width, height, &slot.image)) {
+    if (!exporter.Create(width, height, grant.format.modifier, &slot.image)) {
       return false;
     }
     VkCommandBufferAllocateInfo cba{};
@@ -688,9 +693,9 @@ void StvVkProducer::Impl::RenderFrame() {
     }
   }
   if (acquire_fence < 0) {
-    // No exportable fence: the buffer has to be ready by the time it is
-    // submitted, so wait here instead. Correct, just synchronous — this is the
-    // path a target without VK_KHR_external_semaphore_fd takes.
+    // No fence to hand over — either the grant is implicit, or the device has
+    // no VK_KHR_external_semaphore_fd. The buffer still has to be ready by the
+    // time the compositor reads it, so wait here. Correct, just synchronous.
     constexpr uint64_t kTimeoutNs = 1'000'000'000;
     api.WaitForFences(device, 1, &slot.fence, VK_TRUE, kTimeoutNs);
     api.ResetFences(device, 1, &slot.fence);
@@ -769,8 +774,11 @@ void StvVkProducer::Impl::ThreadMain() {
     }
     const auto now = std::chrono::steady_clock::now();
     auto next_wake = now + kIdleWait;
-    const bool renderable =
-        !suspended && width != 0 && height != 0 && (!inert || ring_dirty);
+    // A paused clock stops production, not just time — see the GL engine for
+    // the reasoning. ring_dirty still lets one frame through after a resize.
+    const bool renderable = !suspended && width != 0 && height != 0 &&
+                            (!inert || ring_dirty) &&
+                            (clock.running() || ring_dirty);
     if (renderable && now >= next_deadline) {
       RenderFrame();
       const auto interval =

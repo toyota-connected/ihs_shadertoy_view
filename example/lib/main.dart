@@ -33,6 +33,9 @@ class ShadertoyExampleApp extends StatelessWidget {
   }
 }
 
+/// Padding and inter-cell spacing, shared by the layout math below.
+const double _gap = 8;
+
 class ShaderGridPage extends StatefulWidget {
   const ShaderGridPage({super.key});
 
@@ -48,14 +51,36 @@ class _ShaderGridPageState extends State<ShaderGridPage> {
         title: const Text('shadertoy_view — 4 independent views'),
       ),
       body: Padding(
-        padding: const EdgeInsets.all(8),
-        child: GridView.count(
-          crossAxisCount: 2,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          children: <Widget>[
-            for (final shader in demoShaders) ShaderCell(initial: shader),
-          ],
+        padding: const EdgeInsets.all(_gap),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Size the cells to the viewport rather than taking GridView's
+            // default square aspect. Square cells are as tall as they are
+            // wide, so on any display shorter than it is wide the second row
+            // falls off the bottom — which is exactly what a 1280x720 window
+            // on this grid does.
+            const columns = 2;
+            final rows = (demoShaders.length + columns - 1) ~/ columns;
+            final cellWidth =
+                (constraints.maxWidth - (_gap * (columns - 1))) / columns;
+            final cellHeight =
+                (constraints.maxHeight - (_gap * (rows - 1))) / rows;
+            return GridView.count(
+              crossAxisCount: columns,
+              mainAxisSpacing: _gap,
+              crossAxisSpacing: _gap,
+              // Guard the ratio: a viewport can be reported at zero height for
+              // a frame during startup or a mode change, and GridView rejects
+              // a non-finite aspect.
+              childAspectRatio:
+                  cellHeight > 0 ? cellWidth / cellHeight : 1.0,
+              physics: const NeverScrollableScrollPhysics(),
+              children: <Widget>[
+                for (final shader in demoShaders)
+                  ShaderCell(initial: shader),
+              ],
+            );
+          },
         ),
       ),
     );

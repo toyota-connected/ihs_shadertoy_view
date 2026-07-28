@@ -197,6 +197,16 @@ bool Renderable(const ViewState& state) {
   if (state.inert && !state.ring_dirty) {
     return false;
   }
+  // Paused: the ABI promises a held clock stops consuming GPU, and the
+  // compositor goes on showing the last buffer submitted. Re-rendering the
+  // same frame at 60fps would burn a GPU to produce identical pixels — and it
+  // keeps the ring cycling, so a paused view is not even quiescent.
+  //
+  // ring_dirty still lets one frame through, so a view resized while paused
+  // does not sit there showing the old size.
+  if (!state.clock.running() && !state.ring_dirty) {
+    return false;
+  }
   return true;
 }
 

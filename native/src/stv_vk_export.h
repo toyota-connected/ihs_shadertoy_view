@@ -80,8 +80,20 @@ class StvVkExporter {
 
   [[nodiscard]] bool ready() const { return device_ != VK_NULL_HANDLE; }
 
+  /// Allocate an exportable image.
+  ///
+  /// @requested_modifier constrains the choice. Pass the modifier the grant
+  /// named; the driver will otherwise pick whatever suits it, which is not the
+  /// same question as what the compositor can import. On a Pi 5 that produced a
+  /// Broadcom modifier outside the set the scanout plane advertises, and the
+  /// view composited as nothing.
+  ///
+  /// DRM_FORMAT_MOD_INVALID means "no constraint" — offer the driver every
+  /// single-plane modifier it can read and write and let it choose. Only safe
+  /// when the grant really did negotiate one.
   [[nodiscard]] bool Create(uint32_t width,
                             uint32_t height,
+                            uint64_t requested_modifier,
                             StvExportImage* out) const;
 
   void Destroy(StvExportImage* image) const;

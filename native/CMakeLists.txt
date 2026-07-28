@@ -61,16 +61,17 @@ pkg_check_modules(STV_DRM REQUIRED IMPORTED_TARGET libdrm)
 #
 # Pinned by revision, matching the wrap discipline the meson consumers use.
 #
-# The pin must be at or after 477eaa47456c, which added
-# GlRenderer::SetOutputFramebuffer. Before that the Image pass hard-bound
-# framebuffer 0, and the engine thread runs on a surfaceless context that has no
-# default framebuffer — every view would render to nothing, silently.
+# The pin must be at or after 07ca11d6c7b9, which is where both renderer
+# capabilities this plugin depends on are present:
+#   477eaa47456c  GlRenderer::SetOutputFramebuffer — before it the Image pass
+#                 hard-bound framebuffer 0, and the GL engine thread runs on a
+#                 surfaceless context that has no default framebuffer, so every
+#                 view rendered to nothing, silently.
+#   07ca11d6c7b9  VkOffscreenRenderer — the Vulkan producer renders through it.
 include(FetchContent)
 set(STV_SHADERTOY_CXX_REPO "https://github.com/jwinarske/shadertoy-cxx.git"
         CACHE STRING "shadertoy-cxx git remote")
-# Pinned to the VkOffscreenRenderer branch until jwinarske/shadertoy-cxx#8
-# merges; move to main's merge commit then.
-set(STV_SHADERTOY_CXX_TAG "jw/vk-offscreen-renderer"
+set(STV_SHADERTOY_CXX_TAG "07ca11d6c7b9"
         CACHE STRING "shadertoy-cxx revision to pin")
 
 # Both back-ends: the plugin picks one at runtime by probing which native
