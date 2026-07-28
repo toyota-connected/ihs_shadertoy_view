@@ -17,12 +17,15 @@ by Dart through native assets.
 | `wayland-egl` | implemented; **verified running** — four views, zero copies (x86_64) |
 | `drm-kms-egl` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) |
 | `drm-kms-vulkan` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) — needs ivi-homescreen ≥ `b05d682b` |
-| `wayland-vulkan` | implemented; **not yet exercised** — same producer as `drm-kms-vulkan`, but no run on this backend |
+| `wayland-vulkan` | implemented; **verified running** — four views (x86_64, RADV) |
 | `software` | not supported; there is no CPU floor yet |
 
 The Vulkan producer is chosen by probing the active backend (`ihs_pv_vulkan_context`
-before `ihs_pv_egl_context`), so it is not per-display-path any more than the EGL
-one is; `wayland-vulkan` is listed separately only because nothing has run there.
+before `ihs_pv_egl_context`), so it is no more per-display-path than the EGL one
+is. The two Vulkan backends do not present the same way, though — `drm-kms-vulkan`
+scans a dma-buf out through KMS, while `wayland-vulkan` fell back to a WSI
+swapchain here (`dma-buf present disabled (modifiers=5)`) — so they are listed as
+separately verified rather than inferred from each other.
 
 `drm-kms-vulkan` additionally needs a host new enough to composite platform views
 at all. Before ivi-homescreen `b05d682b` that backend took the first Flutter
@@ -34,7 +37,7 @@ The EGL path covers both Wayland and DRM/KMS through one producer: the ABI
 abstracts the display path, so the plugin only cares whether
 `ihs_pv_egl_context` answers and whether it was handed a `gbm_device`.
 
-Verified on three backends:
+Verified on four backends:
 
 - **`wayland-egl`**, x86_64 under Mutter — four views, 15 s.
 - **`drm-kms-egl`**, Raspberry Pi 5 (aarch64, v3d, DSI 800x1280) — four views,
@@ -45,6 +48,10 @@ Verified on three backends:
   views rendering concurrently, with the Flutter UI drawn over them: dropdowns
   open and respond, and the composite is flicker-free. Descriptors held flat
   across the run and Vulkan validation stayed silent.
+- **`wayland-vulkan`**, x86_64 under Mutter (RADV) — four views rendering, menus
+  working. This one presents through a WSI swapchain rather than a scanned-out
+  dma-buf, so it exercises a different present path from the DRM Vulkan run
+  above. Descriptors stayed bounded and validation was silent.
 
 Every run: each view built its ring, rendered, and submitted continuously with
 zero submit failures, ring failures, or release-fence timeouts.
