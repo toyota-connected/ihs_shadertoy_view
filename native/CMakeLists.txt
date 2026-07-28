@@ -68,13 +68,18 @@ pkg_check_modules(STV_DRM REQUIRED IMPORTED_TARGET libdrm)
 include(FetchContent)
 set(STV_SHADERTOY_CXX_REPO "https://github.com/jwinarske/shadertoy-cxx.git"
         CACHE STRING "shadertoy-cxx git remote")
-set(STV_SHADERTOY_CXX_TAG "477eaa47456c"
+# Pinned to the VkOffscreenRenderer branch until jwinarske/shadertoy-cxx#8
+# merges; move to main's merge commit then.
+set(STV_SHADERTOY_CXX_TAG "jw/vk-offscreen-renderer"
         CACHE STRING "shadertoy-cxx revision to pin")
 
-# Only the GL back-end is needed here; the Vulkan producer is a follow-up, and
-# leaving SHADERTOY_VULKAN off keeps glslang out of the link entirely.
+# Both back-ends: the plugin picks one at runtime by probing which native
+# context the active ivi-homescreen backend answers with. SHADERTOY_VULKAN adds
+# no link-time weight — the SPIR-V compile shells out to glslangValidator
+# rather than linking glslang — but it does mean that binary has to exist on
+# the target for a Vulkan view to compile a shader.
 set(SHADERTOY_GL ON CACHE STRING "" FORCE)
-set(SHADERTOY_VULKAN OFF CACHE STRING "" FORCE)
+set(SHADERTOY_VULKAN ON CACHE STRING "" FORCE)
 set(SHADERTOY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(shadertoy_cxx
@@ -87,7 +92,9 @@ add_library(shadertoy_view SHARED
         src/stv_api.cc
         src/stv_ihs_pv.cc
         src/stv_gl_engine.cc
-        src/dmabuf_ring.cc)
+        src/dmabuf_ring.cc
+        src/stv_vk_export.cc
+        src/stv_vk_producer.cc)
 
 target_include_directories(shadertoy_view PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include

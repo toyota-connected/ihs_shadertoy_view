@@ -30,6 +30,7 @@
 #include "standard_codec.h"
 #include "stv_api.h"
 #include "stv_gl_engine.h"
+#include "stv_vk_producer.h"
 
 namespace plugin_shadertoy_view {
 namespace {
@@ -177,9 +178,14 @@ void OnResize(void* user_data, double width, double height) {
     return;
   }
   // Documented as PHYSICAL device pixels, already DPR-scaled.
-  StvGlEngine::Instance().ResizeView(IdOf(user_data),
-                                     static_cast<uint32_t>(width),
-                                     static_cast<uint32_t>(height));
+  const int32_t id = IdOf(user_data);
+  const auto w = static_cast<uint32_t>(width);
+  const auto h = static_cast<uint32_t>(height);
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->Resize(w, h);
+    return;
+  }
+  StvGlEngine::Instance().ResizeView(id, w, h);
 }
 
 void OnTouch(void* user_data,
@@ -200,19 +206,34 @@ void OnTouch(void* user_data,
     return;
   }
   // Shadertoy has no multi-touch concept, so only the first contact is used.
-  StvGlEngine::Instance().OnTouch(IdOf(user_data), action,
-                                  pointer_data[kCoordIndexX],
-                                  pointer_data[kCoordIndexY]);
+  const int32_t id = IdOf(user_data);
+  const double x = pointer_data[kCoordIndexX];
+  const double y = pointer_data[kCoordIndexY];
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->OnTouch(action, x, y);
+    return;
+  }
+  StvGlEngine::Instance().OnTouch(id, action, x, y);
 }
 
 void OnRejectGesture(void* user_data) {
   // The sequence was taken away from this view; drop the drag so the shader
   // does not see a contact that never lifts.
-  StvGlEngine::Instance().CancelTouch(IdOf(user_data));
+  const int32_t id = IdOf(user_data);
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->CancelTouch();
+    return;
+  }
+  StvGlEngine::Instance().CancelTouch(id);
 }
 
 void OnSetSuspended(void* user_data, uint8_t suspended) {
-  StvGlEngine::Instance().SetSuspended(IdOf(user_data), suspended != 0);
+  const int32_t id = IdOf(user_data);
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->SetSuspended(suspended != 0);
+    return;
+  }
+  StvGlEngine::Instance().SetSuspended(id, suspended != 0);
 }
 
 // The grant was revoked — an output or mode switch, a plane change, a lease
@@ -235,15 +256,23 @@ void OnRenegotiate(void* user_data) {
                  kTag, id);
     return;
   }
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->Renegotiated(grant);
+    return;
+  }
   StvGlEngine::Instance().Renegotiated(id, grant);
 }
 
 void OnDispose(void* user_data) {
   const int32_t id = IdOf(user_data);
   LiveViews().erase(id);
-  // Blocks until the engine thread has released this view's GL objects. The
-  // shell tears down the EGL display we share right after this returns, so
-  // returning early would leave the engine touching a dead display.
+  // Both paths block until the render thread has released its GPU objects. The
+  // shell tears the backend down right after this returns, so returning early
+  // would leave a thread touching a dead device or display.
+  if (StvFindVkProducer(id) != nullptr) {
+    StvRemoveVkProducer(id);
+    return;
+  }
   StvGlEngine::Instance().RemoveView(id);
 }
 
@@ -256,12 +285,16 @@ int ShadertoyFactory(const IhsPvCreateInfo* info,
       out_user_data == nullptr) {
     return IHS_PV_ERR_INVALID;
   }
-  if (!StvGlEngine::BackendAvailable()) {
-    // Vulkan backends land here until the Vulkan producer exists. Fail the
-    // create rather than publishing a view that will never paint.
+  // Probe rather than switch on the backend key: each native-context accessor
+  // answers only for the backend that provides it, which is exactly the
+  // question being asked. EGL first — that path is the more exercised of the
+  // two — then Vulkan.
+  const bool use_gl = StvGlEngine::BackendAvailable();
+  const bool use_vulkan = !use_gl && StvVulkanBackendAvailable();
+  if (!use_gl && !use_vulkan) {
     std::fprintf(stderr,
-                 "%s no EGL backend active; the Vulkan producer is not "
-                 "implemented yet, so view %d cannot be created\n",
+                 "%s neither an EGL nor a Vulkan backend is active; view %d "
+                 "cannot be created\n",
                  kTag, info->id);
     return IHS_PV_ERR_UNSUPPORTED;
   }
@@ -286,10 +319,22 @@ int ShadertoyFactory(const IhsPvCreateInfo* info,
   LiveViews()[info->id] =
       ViewRecord{.view = view, .needs_alpha = config.needs_alpha};
 
-  StvGlEngine::Instance().AddView(view, info->id, grant,
-                                  static_cast<uint32_t>(logical_width),
-                                  static_cast<uint32_t>(logical_height),
-                                  logical_width, logical_height, config);
+  if (use_vulkan) {
+    auto producer = StvVkProducer::Create(
+        view, info->id, grant, static_cast<uint32_t>(logical_width),
+        static_cast<uint32_t>(logical_height), logical_width, logical_height,
+        config);
+    if (!producer) {
+      LiveViews().erase(info->id);
+      return IHS_PV_ERR_UNSUPPORTED;
+    }
+    StvRegisterVkProducer(info->id, std::move(producer));
+  } else {
+    StvGlEngine::Instance().AddView(view, info->id, grant,
+                                    static_cast<uint32_t>(logical_width),
+                                    static_cast<uint32_t>(logical_height),
+                                    logical_width, logical_height, config);
+  }
 
   out_callbacks->struct_size = sizeof(IhsPvCallbacks);
   out_callbacks->resize = OnResize;

@@ -1,0 +1,116 @@
+/*
+ * Copyright 2026 Toyota Connected North America
+ * Copyright 2026 Joel Winarske
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * The exportable-image allocation follows maplibre_view's dmabuf_export.cc:
+ * offer the driver every single-plane modifier it can both write and read, let
+ * it choose, and keep LINEAR appended so creation cannot fail for want of one.
+ */
+
+#ifndef STV_VK_EXPORT_H_
+#define STV_VK_EXPORT_H_
+
+#include <vulkan/vulkan.h>
+
+#include <cstdint>
+
+namespace plugin_shadertoy_view {
+
+/// An image on the host's device whose memory is exported as a dma-buf, so the
+/// compositor imports the very memory the shader wrote — no copy at the
+/// boundary.
+///
+/// The image is TRANSFER_DST/TRANSFER_SRC rather than a color attachment: a
+/// DRM-format-modifier image constrains tiling in ways that rendering directly
+/// into it does not always survive, so the producer renders into a plain
+/// optimal-tiled target and copies here. That copy is on-device and is what the
+/// proven path does; rendering straight into the exported image is a later
+/// optimization, not a correctness requirement.
+struct StvExportImage {
+  VkImage image{VK_NULL_HANDLE};
+  VkDeviceMemory memory{VK_NULL_HANDLE};
+  /// Owned by the exporter and stable for the image's life. The registry
+  /// consumes the fd it is handed, so dup before every submit.
+  int dmabuf_fd{-1};
+  uint64_t modifier{0};
+  uint32_t offset{0};
+  uint32_t stride{0};
+  uint32_t width{0};
+  uint32_t height{0};
+};
+
+/// Allocates dma-buf-exportable images on a device it does not own.
+///
+/// Every entry point resolves through the host's vkGetInstanceProcAddr, for the
+/// same reason the renderer does: a host that serializes a shared queue by
+/// interposing vkQueueSubmit is only correct if everyone goes through its
+/// loader.
+class StvVkExporter {
+ public:
+  StvVkExporter() = default;
+  ~StvVkExporter() = default;
+
+  // Non-copyable and non-movable: it holds borrowed device handles and is
+  // owned by the producer for that producer's lifetime.
+  StvVkExporter(const StvVkExporter&) = delete;
+  StvVkExporter& operator=(const StvVkExporter&) = delete;
+  StvVkExporter(StvVkExporter&&) = delete;
+  StvVkExporter& operator=(StvVkExporter&&) = delete;
+
+  /// Resolve entry points against the host's device. Returns false when the
+  /// device was created without the external-memory / modifier extensions —
+  /// which cannot be added after the fact, so the caller then has no dma-buf
+  /// path at all and should say so rather than degrade silently.
+  [[nodiscard]] bool Init(VkInstance instance,
+                          VkPhysicalDevice physical_device,
+                          VkDevice device,
+                          PFN_vkGetInstanceProcAddr gipa);
+
+  [[nodiscard]] bool ready() const { return device_ != VK_NULL_HANDLE; }
+
+  [[nodiscard]] bool Create(uint32_t width,
+                            uint32_t height,
+                            StvExportImage* out) const;
+
+  void Destroy(StvExportImage* image) const;
+
+  /// The DRM fourcc the exported images carry, matching their VkFormat.
+  [[nodiscard]] static uint32_t fourcc();
+
+  /// The VkFormat the exported images are allocated with.
+  [[nodiscard]] static VkFormat format();
+
+ private:
+  VkInstance instance_{VK_NULL_HANDLE};
+  VkPhysicalDevice physical_device_{VK_NULL_HANDLE};
+  VkDevice device_{VK_NULL_HANDLE};
+
+  PFN_vkGetPhysicalDeviceMemoryProperties memory_properties_{nullptr};
+  PFN_vkGetPhysicalDeviceFormatProperties2 format_properties2_{nullptr};
+  PFN_vkCreateImage create_image_{nullptr};
+  PFN_vkDestroyImage destroy_image_{nullptr};
+  PFN_vkGetImageMemoryRequirements image_memory_requirements_{nullptr};
+  PFN_vkAllocateMemory allocate_memory_{nullptr};
+  PFN_vkFreeMemory free_memory_{nullptr};
+  PFN_vkBindImageMemory bind_image_memory_{nullptr};
+  PFN_vkGetImageSubresourceLayout image_subresource_layout_{nullptr};
+  PFN_vkGetImageDrmFormatModifierPropertiesEXT drm_modifier_properties_{
+      nullptr};
+  PFN_vkGetMemoryFdKHR memory_fd_{nullptr};
+};
+
+}  // namespace plugin_shadertoy_view
+
+#endif  // STV_VK_EXPORT_H_

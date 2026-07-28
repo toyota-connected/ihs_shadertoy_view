@@ -24,10 +24,13 @@
 #include <string>
 
 #include "stv_gl_engine.h"
+#include "stv_vk_producer.h"
 
 namespace {
 
+using plugin_shadertoy_view::StvFindVkProducer;
 using plugin_shadertoy_view::StvGlEngine;
+using plugin_shadertoy_view::StvVkProducer;
 
 // The ABI carries the platform-view id as uint64 (it is an opaque token to
 // Dart), while the embedder assigns it as int32. Anything that does not fit is
@@ -49,7 +52,11 @@ int32_t stv_set_shader_source(uint64_t view_id, const char* frag_src) {
   if (frag_src == nullptr || !ToViewId(view_id, id)) {
     return STV_ERR_INVALID;
   }
-  StvGlEngine::Instance().SetShaderSource(id, std::string(frag_src));
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->SetShaderSource(std::string(frag_src));
+  } else {
+    StvGlEngine::Instance().SetShaderSource(id, std::string(frag_src));
+  }
   return STV_OK;
 }
 
@@ -58,49 +65,77 @@ int32_t stv_set_shader_file(uint64_t view_id, const char* path) {
   if (path == nullptr || !ToViewId(view_id, id)) {
     return STV_ERR_INVALID;
   }
-  StvGlEngine::Instance().SetShaderFile(id, std::string(path));
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    vk->SetShaderFile(std::string(path));
+  } else {
+    StvGlEngine::Instance().SetShaderFile(id, std::string(path));
+  }
   return STV_OK;
 }
 
 void stv_set_paused(uint64_t view_id, int32_t paused) {
   int32_t id = 0;
   if (ToViewId(view_id, id)) {
-    StvGlEngine::Instance().SetPaused(id, paused != 0);
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->SetPaused(paused != 0);
+    } else {
+      StvGlEngine::Instance().SetPaused(id, paused != 0);
+    }
   }
 }
 
 void stv_set_time_scale(uint64_t view_id, double scale) {
   int32_t id = 0;
   if (ToViewId(view_id, id)) {
-    StvGlEngine::Instance().SetTimeScale(id, scale);
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->SetTimeScale(scale);
+    } else {
+      StvGlEngine::Instance().SetTimeScale(id, scale);
+    }
   }
 }
 
 void stv_restart_time(uint64_t view_id) {
   int32_t id = 0;
   if (ToViewId(view_id, id)) {
-    StvGlEngine::Instance().RestartTime(id);
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->RestartTime();
+    } else {
+      StvGlEngine::Instance().RestartTime(id);
+    }
   }
 }
 
 void stv_set_media_dir(uint64_t view_id, const char* dir) {
   int32_t id = 0;
   if (dir != nullptr && ToViewId(view_id, id)) {
-    StvGlEngine::Instance().SetMediaDir(id, std::string(dir));
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->SetMediaDir(std::string(dir));
+    } else {
+      StvGlEngine::Instance().SetMediaDir(id, std::string(dir));
+    }
   }
 }
 
 void stv_set_audio_enabled(uint64_t view_id, int32_t enable) {
   int32_t id = 0;
   if (ToViewId(view_id, id)) {
-    StvGlEngine::Instance().SetAudioEnabled(id, enable != 0);
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->SetAudioEnabled(enable != 0);
+    } else {
+      StvGlEngine::Instance().SetAudioEnabled(id, enable != 0);
+    }
   }
 }
 
 void stv_set_target_fps(uint64_t view_id, double fps) {
   int32_t id = 0;
   if (ToViewId(view_id, id)) {
-    StvGlEngine::Instance().SetTargetFps(id, fps);
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->SetTargetFps(fps);
+    } else {
+      StvGlEngine::Instance().SetTargetFps(id, fps);
+    }
   }
 }
 
@@ -108,6 +143,9 @@ int32_t stv_last_error(uint64_t view_id, char* buf, size_t len) {
   int32_t id = 0;
   if (buf == nullptr || len == 0 || !ToViewId(view_id, id)) {
     return STV_ERR_INVALID;
+  }
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    return vk->LastError(buf, len);
   }
   return StvGlEngine::Instance().LastError(id, buf, len);
 }
@@ -120,6 +158,9 @@ int32_t stv_stats(uint64_t view_id, StvStats* out) {
   if (out == nullptr || out->struct_size < sizeof(size_t) ||
       !ToViewId(view_id, id)) {
     return STV_ERR_INVALID;
+  }
+  if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+    return vk->Stats(out) ? STV_OK : STV_ERR_NO_VIEW;
   }
   return StvGlEngine::Instance().Stats(id, out) ? STV_OK : STV_ERR_NO_VIEW;
 }
