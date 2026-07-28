@@ -59,20 +59,17 @@ pkg_check_modules(STV_DRM REQUIRED IMPORTED_TARGET libdrm)
 
 # ── shadertoy-cxx ──────────────────────────────────────────────────────────
 #
-# Pinned by revision, matching the wrap discipline the meson consumers use. The
-# patch teaches GlRenderer to render its Image pass into a caller-supplied
-# framebuffer instead of hard-binding framebuffer 0 — without it the Image pass
-# targets the default framebuffer, which a surfaceless context does not have,
-# and the view renders nothing. Drop the PATCH_COMMAND once that lands
-# upstream.
+# Pinned by revision, matching the wrap discipline the meson consumers use.
+#
+# The pin must be at or after 477eaa47456c, which added
+# GlRenderer::SetOutputFramebuffer. Before that the Image pass hard-bound
+# framebuffer 0, and the engine thread runs on a surfaceless context that has no
+# default framebuffer — every view would render to nothing, silently.
 include(FetchContent)
 set(STV_SHADERTOY_CXX_REPO "https://github.com/jwinarske/shadertoy-cxx.git"
         CACHE STRING "shadertoy-cxx git remote")
-set(STV_SHADERTOY_CXX_TAG "aa272f254ed6"
+set(STV_SHADERTOY_CXX_TAG "477eaa47456c"
         CACHE STRING "shadertoy-cxx revision to pin")
-
-set(STV_SHADERTOY_PATCH
-        ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/patches/0001-gl-renderer-output-framebuffer.patch)
 
 # Only the GL back-end is needed here; the Vulkan producer is a follow-up, and
 # leaving SHADERTOY_VULKAN off keeps glslang out of the link entirely.
@@ -82,10 +79,7 @@ set(SHADERTOY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(shadertoy_cxx
         GIT_REPOSITORY ${STV_SHADERTOY_CXX_REPO}
-        GIT_TAG ${STV_SHADERTOY_CXX_TAG}
-        # -N leaves an already-patched tree alone, so a re-configure over a
-        # populated FetchContent dir does not fail on an applied hunk.
-        PATCH_COMMAND patch -p1 -N -r - -i ${STV_SHADERTOY_PATCH} || true)
+        GIT_TAG ${STV_SHADERTOY_CXX_TAG})
 FetchContent_MakeAvailable(shadertoy_cxx)
 
 # ── The engine .so ─────────────────────────────────────────────────────────

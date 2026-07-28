@@ -79,21 +79,6 @@ Known gaps, all deliberate at this stage rather than overlooked:
 
 shadertoy-cxx is fetched and pinned by CMake; nothing to stage.
 
-### The shadertoy-cxx patch
-
-`third_party/patches/0001-gl-renderer-output-framebuffer.patch` is applied to
-the fetched tree at configure time. It is **required, not an optimization**:
-
-`GlRenderer::RenderPass` hard-binds framebuffer 0 for the Image pass, so the
-renderer can only draw to the window-system default framebuffer. The engine
-thread runs on a surfaceless EGL context, which has no default framebuffer at
-all — without the patch every view renders to nothing. The patch adds
-`SetOutputFramebuffer(GLuint)`, defaulting to 0 so existing swapchain hosts are
-unaffected.
-
-Once that lands upstream, drop the `PATCH_COMMAND` from `native/CMakeLists.txt`
-and move the pin forward.
-
 ## Building
 
 ### Finding ivi-homescreen
