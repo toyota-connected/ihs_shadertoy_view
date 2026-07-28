@@ -54,6 +54,75 @@ class _Ihs {
   final String buildDir;
 }
 
+/// CMake toolchain file for cross-compiling to [target], or null.
+///
+/// Read from `.stv_toolchain_<arch>.cmake` in the package root — a path, or the
+/// toolchain file itself. Same reasoning as `.stv_ihs_dir`: the hook runner
+/// sanitizes the environment, so a variable set in the shell cannot reach here.
+///
+/// `emb cross` already generates exactly this kind of file (it writes
+/// `<cache>/cross-<triple>-<key>/<triple>-<key>-toolchain.cmake`), so pointing
+/// at one of those is the intended use.
+String? _findCrossToolchain(String packageRoot, String archName) {
+  final pointer = File('$packageRoot.stv_toolchain_$archName.cmake');
+  if (!pointer.existsSync()) {
+    return null;
+  }
+  // Either the toolchain file itself, or a one-line file naming one.
+  final contents = pointer.readAsStringSync().trim();
+  if (contents.isNotEmpty &&
+      !contents.contains('\n') &&
+      File(contents).existsSync()) {
+    return contents;
+  }
+  return pointer.path;
+}
+
+/// The sysroot a CMake toolchain file selects, by reading `CMAKE_SYSROOT` (or
+/// the `_xc_sysroot` helper emb writes) out of it. Null if it names none.
+String? _sysrootOf(String toolchainFile) {
+  final text = File(toolchainFile).readAsStringSync();
+  // Prefer the literal helper — CMAKE_SYSROOT is often set from it by
+  // reference ("${_xc_sysroot}"), which cannot be resolved without CMake.
+  for (final name in const ['_xc_sysroot', 'CMAKE_SYSROOT']) {
+    final match = RegExp(
+      'set\\s*\\(\\s*$name\\s+"([^"]+)"',
+    ).firstMatch(text);
+    final value = match?.group(1);
+    if (value != null && !value.contains(r'${') && Directory(value).existsSync()) {
+      return value;
+    }
+  }
+  return null;
+}
+
+/// pkg-config environment confining a cross build to [sysroot].
+///
+/// CMAKE_SYSROOT does not reach pkg-config, and pkg-config's own default search
+/// path is the host's. Without this, `pkg_check_modules` resolves host `.pc`
+/// files and hands the cross compiler host include paths — which either fails
+/// on a missing header or, worse, silently enables a dependency the target does
+/// not have.
+Map<String, String> _pkgConfigEnv(String sysroot) {
+  final dirs = <String>[
+    for (final base in <String>['$sysroot/usr/lib', '$sysroot/usr/share'])
+      if (Directory(base).existsSync())
+        for (final entity in Directory(base).listSync())
+          if (entity is Directory && Directory('${entity.path}/pkgconfig').existsSync())
+            '${entity.path}/pkgconfig',
+    if (Directory('$sysroot/usr/share/pkgconfig').existsSync())
+      '$sysroot/usr/share/pkgconfig',
+    if (Directory('$sysroot/usr/lib/pkgconfig').existsSync())
+      '$sysroot/usr/lib/pkgconfig',
+  ];
+  return <String, String>{
+    // LIBDIR, not PATH: this REPLACES the default search path rather than
+    // prepending to it, so host .pc files cannot leak in.
+    'PKG_CONFIG_LIBDIR': dirs.join(':'),
+    'PKG_CONFIG_SYSROOT_DIR': sysroot,
+  };
+}
+
 bool _hasIhsHeaders(String dir) =>
     File('$dir/shared/include/ihs/platform_view.h').existsSync();
 
@@ -125,6 +194,45 @@ void main(List<String> args) async {
     final pkgRoot = input.packageRoot.toFilePath();
     final nativeRoot = '${pkgRoot}native';
 
+    // Honor the target architecture. Building for the host regardless would
+    // still "succeed" — the library is produced, the bundle assembles, and the
+    // mismatch only shows up as a load failure on the device. Fail here
+    // instead, where the reason is obvious.
+    final target = input.config.code.targetArchitecture;
+    final crossToolchain = target == Architecture.current
+        ? null
+        : _findCrossToolchain(pkgRoot, target.name);
+    if (target != Architecture.current && crossToolchain == null) {
+      throw StateError(
+        'Cross build requested (host ${Architecture.current}, target $target) '
+        'but no CMake toolchain file was found for it.\n'
+        'Write one to $pkgRoot.stv_toolchain_${target.name}.cmake, or put '
+        'the path to one in that file. `emb cross` generates a suitable '
+        'toolchain file under its cache.\n'
+        'Refusing to build for ${Architecture.current} and label it $target — '
+        'that produces a bundle that only fails once it reaches the device.',
+      );
+    }
+    // pkg-config has to be confined to the sysroot too. CMAKE_SYSROOT does not
+    // reach it, and its default search path is the host's — so without this a
+    // cross build resolves host .pc files and either fails on a missing header
+    // or silently enables a dependency the target does not have.
+    var crossEnv = const <String, String>{};
+    if (crossToolchain != null) {
+      final sysroot = _sysrootOf(crossToolchain);
+      if (sysroot == null) {
+        throw StateError(
+          'The toolchain file $crossToolchain names no CMAKE_SYSROOT, so '
+          'pkg-config cannot be confined to the target and would resolve host '
+          'packages into a $target build.',
+        );
+      }
+      crossEnv = _pkgConfigEnv(sysroot);
+      stderr.writeln(
+        'cross-compiling for $target using $crossToolchain (sysroot $sysroot)',
+      );
+    }
+
     final ihs = _findIhs(pkgRoot);
     if (ihs == null) {
       throw StateError(
@@ -151,14 +259,19 @@ void main(List<String> args) async {
       await _run('cmake', <String>[
         '-S', nativeRoot,
         '-B', buildDir,
+        if (crossToolchain != null) '-DCMAKE_TOOLCHAIN_FILE=$crossToolchain',
         '-DCMAKE_BUILD_TYPE=Release',
         '-DSTV_IHS_DIR=${ihs.sourceDir}',
         '-DSTV_IHS_BUILD_DIR=${ihs.buildDir}',
         if (hasNinja) ...<String>['-G', 'Ninja'],
-      ]);
+      ], environment: crossEnv);
     }
 
-    await _run('cmake', <String>['--build', buildDir, '--parallel']);
+    await _run('cmake', <String>[
+      '--build',
+      buildDir,
+      '--parallel',
+    ], environment: crossEnv);
 
     final libFile = File('${buildDir}libshadertoy_view.so');
     if (!libFile.existsSync()) {
@@ -209,10 +322,15 @@ Future<bool> _which(String command) async {
   }
 }
 
-Future<void> _run(String executable, List<String> args) async {
+Future<void> _run(
+  String executable,
+  List<String> args, {
+  Map<String, String> environment = const <String, String>{},
+}) async {
   final process = await Process.start(
     executable,
     args,
+    environment: environment,
     mode: ProcessStartMode.inheritStdio,
   );
   final code = await process.exitCode;

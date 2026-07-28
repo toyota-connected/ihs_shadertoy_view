@@ -14,8 +14,8 @@ by Dart through native assets.
 
 | Backend | State |
 |---|---|
-| `wayland-egl` | implemented; **verified running** — four views, zero copies |
-| `drm-kms-egl` | implemented (uses the shell's gbm device when present), untested |
+| `wayland-egl` | implemented; **verified running** — four views, zero copies (x86_64) |
+| `drm-kms-egl` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) |
 | `wayland-vulkan` | not implemented — view creation fails with a diagnostic |
 | `drm-kms-vulkan` | not implemented — view creation fails with a diagnostic |
 | `software` | not supported; there is no CPU floor yet |
@@ -24,9 +24,18 @@ The EGL path covers both Wayland and DRM/KMS through one producer: the ABI
 abstracts the display path, so the plugin only cares whether
 `ihs_pv_egl_context` answers and whether it was handed a `gbm_device`.
 
-On `wayland-egl` under Mutter, all four views of the example build their rings,
-render, and submit continuously with no submit failures, ring failures, or
-release-fence timeouts. Two things that run surfaced there and are worth knowing:
+Verified on two backends:
+
+- **`wayland-egl`**, x86_64 under Mutter — four views, 15 s.
+- **`drm-kms-egl`**, Raspberry Pi 5 (aarch64, v3d, DSI 800x1280) — four views,
+  30 s, driving KMS directly with no compositor. This path borrows the shell's
+  `gbm_device` rather than opening a render node, and the log confirms the
+  fallback never fired.
+
+Both runs: every view built its ring, rendered, and submitted continuously with
+zero submit failures, ring failures, or release-fence timeouts.
+
+Two things those runs surfaced that are worth knowing:
 
 - **The grant can name no format.** With an empty format list in the
   requirement — documented as "any the backend offers" —
@@ -105,11 +114,33 @@ back. Resolution order:
 Whichever matches must also carry a built `libihs_shared.so` under one of
 `build-pv/`, `build/`, `build-drm/`, or `out/`.
 
+### Cross-compiling
+
+The hook honors the target architecture it is given. Building for a different
+architecture needs a CMake toolchain file, named from the package root as
+`.stv_toolchain_<arch>.cmake` — either the toolchain file itself, or a one-line
+file containing a path to one. `emb cross` already generates suitable files
+under its cache. Environment variables are no use here for the same reason as
+`.stv_ihs_dir`: the hook runner sanitizes them.
+
+Without one, a cross build **fails** rather than quietly producing a host-
+architecture library labeled as the target — that bundle assembles and only
+fails once it reaches the device.
+
+The toolchain file must name a `CMAKE_SYSROOT`; the hook derives the
+`PKG_CONFIG_LIBDIR` / `PKG_CONFIG_SYSROOT_DIR` confinement from it. Without
+that, `pkg-config` answers from the host and either fails on a missing header or
+silently enables a dependency the target does not have — ALSA, in the case that
+caught this.
+
+`libihs_shared` must of course also be built for the target; point
+`.stv_ihs_dir` at a checkout whose build directory holds the target's copy.
+
 ### Bundling for ivi-homescreen
 
 ```bash
 . <workspace>/setup_env.sh
-./tool/emb_bundle.sh x86_64          # or arm64
+emb build . --arch x86_64 --mode release      # or --arch arm64
 ```
 
 That produces `<workspace>/bundles/shadertoy_view-release-<arch>/`, runnable as:
@@ -120,40 +151,35 @@ LD_LIBRARY_PATH=<bundle>/lib ivi-homescreen -b <bundle>
 
 ### emb integration
 
-`emb.yaml` declares the host dependencies and the arch × mode matrix, so
-`emb deps --packages ..` and `emb build .` both work. But **`emb build` alone
-does not currently produce a runnable bundle for this package**, because of two
-gaps in emb's handling of native assets. `tool/emb_bundle.sh` exists to work
-around them and should be deleted once they are fixed.
+`emb.yaml` declares the host dependencies and the arch x mode matrix, so
+`emb deps --packages ..` and `emb build .` both work.
 
-1. **No `--target-platform`.** `AotBuilder.build` (and `buildAssets`) invoke
-   `flutter build bundle` without one, and Flutter defaults that to
-   `android-arm`. The hooks therefore build code assets for Android:
-   `NativeAssetsManifest.json` is keyed `android_arm` and the library is laid
-   out under `native_assets/jniLibs/lib/armeabi-v7a/`. At runtime the engine
-   looks itself up by the running target (`linux_x64`), finds no entry, and the
-   `@Native` bindings fail to resolve. The fix is to pass
-   `--target-platform=linux-<arch>` derived from the build arch.
+`emb build` needs [toyota-connected/emb_cli#128][emb-pr] to produce a runnable
+bundle for this package. Without it, three things go wrong for any package
+carrying code assets:
 
-2. **Native-asset libraries are not staged.** `BundleBuilder.assemble` copies
-   `flutter_assets`, `libapp.so`, and the engine, so a code asset lands only at
-   `data/flutter_assets/native_assets/linux/`. The manifest resolves it by bare
-   name (`["absolute", "libshadertoy_view.so"]`), which means the loader has to
-   find it — it needs to be copied into the bundle's `lib/` alongside
-   `libflutter_engine.so`.
+1. **No `--target-platform`.** `AotBuilder` invokes `flutter build bundle`
+   without one and Flutter defaults to `android-arm`, so the hooks build for
+   Android — `NativeAssetsManifest.json` keyed `android_arm`, library under
+   `native_assets/jniLibs/lib/armeabi-v7a/`. The engine looks itself up as
+   `linux_<arch>` at runtime, finds nothing, and the `@Native` bindings fail.
+2. **Code assets are not staged.** `BundleBuilder.assemble` never copies them
+   into the bundle's `lib/`, but the manifest resolves them by bare name, so the
+   loader has to find them there.
+3. **`_nativeAssets` probes `native_assets.yaml`**; Flutter emits
+   `native_assets.json`, so `--native-assets` was never passed.
 
-A third issue is upstream in Flutter rather than emb: its linux code-asset path
-(`cCompilerConfigLinux`) insists on reading the app's `CMakeCache.txt` to match
-the compiler its **GTK desktop** target would use, and requires clang. An
-embedder app has no desktop build, so the script writes a minimal cache to
-satisfy the lookup. Nothing depends on the values — this hook drives its own
-CMake and ignores the compiler config it is handed.
+`tool/emb_bundle.sh` does all of this by hand and exists only until that PR
+lands — delete it then.
 
-Separately, `emb`'s `AotBuilder._nativeAssets` probes for
-`<build-dir>/native_assets.yaml`; Flutter 3.44 emits `native_assets.json`. That
-flag is consequently never passed. It does not break this package — the engine
-reads `NativeAssetsManifest.json` from the asset bundle at runtime — but the
-probe is dead code as written.
+One part of the problem is upstream in Flutter rather than emb: its linux
+code-asset path (`cCompilerConfigLinux`) insists on reading the app's
+`CMakeCache.txt` to match the compiler its **GTK desktop** target would use, and
+requires clang. An embedder app has no desktop build, so a minimal cache has to
+be synthesized. Flutter already supports skipping the lookup
+(`mustMatchAppBuild: false`), but nothing reaches it from `build bundle`.
+
+[emb-pr]: https://github.com/toyota-connected/emb_cli/pull/128
 
 ## Using it
 

@@ -20,3 +20,6 @@ compile_commands.json
 
 # Local ivi-homescreen path for a checkout outside an emb workspace.
 .stv_ihs_dir
+
+# Cross toolchain pointers for a checkout outside an emb workspace.
+.stv_toolchain_*.cmake

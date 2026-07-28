@@ -29,9 +29,15 @@ if(NOT STV_IHS_BUILD_DIR)
     set(STV_IHS_BUILD_DIR ${STV_IHS_DIR}/build)
 endif()
 
+# NO_CMAKE_FIND_ROOT_PATH: a cross toolchain file typically sets
+# CMAKE_FIND_ROOT_PATH_MODE_LIBRARY to ONLY, which would confine this search to
+# the sysroot. libihs_shared is not part of the sysroot — it comes from an
+# ivi-homescreen build for the target — so the literal paths below have to be
+# searched as given. Pre-setting -DIHS_SHARED_LIB=<path> also works and skips
+# the search entirely.
 find_library(IHS_SHARED_LIB ihs_shared
         PATHS ${STV_IHS_BUILD_DIR}/shared ${STV_IHS_BUILD_DIR}
-        NO_DEFAULT_PATH)
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 if(NOT IHS_SHARED_LIB)
     message(FATAL_ERROR
             "libihs_shared not found under ${STV_IHS_BUILD_DIR}. Build "
