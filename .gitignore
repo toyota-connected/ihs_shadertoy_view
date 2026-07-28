@@ -23,3 +23,6 @@ compile_commands.json
 
 # Cross toolchain pointers for a checkout outside an emb workspace.
 .stv_toolchain_*.cmake
+
+# Per-architecture ivi-homescreen overrides.
+.stv_ihs_dir_*

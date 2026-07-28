@@ -133,8 +133,12 @@ that, `pkg-config` answers from the host and either fails on a missing header or
 silently enables a dependency the target does not have — ALSA, in the case that
 caught this.
 
-`libihs_shared` must of course also be built for the target; point
-`.stv_ihs_dir` at a checkout whose build directory holds the target's copy.
+`libihs_shared` must of course also be built for the target. It is
+architecture-specific, so one checkout cannot serve both a host and a cross
+build: use `.stv_ihs_dir_<arch>`, which takes precedence over `.stv_ihs_dir`.
+The hook reads the library's ELF `e_machine` and refuses one built for the
+wrong architecture, rather than leaving you with the linker's "file in wrong
+format".
 
 ### Bundling for ivi-homescreen
 
@@ -152,32 +156,22 @@ LD_LIBRARY_PATH=<bundle>/lib ivi-homescreen -b <bundle>
 ### emb integration
 
 `emb.yaml` declares the host dependencies and the arch x mode matrix, so
-`emb deps --packages ..` and `emb build .` both work.
+`emb deps --packages ..` and `emb build .` both work, and `emb build` alone
+produces a runnable bundle.
 
-`emb build` needs [toyota-connected/emb_cli#128][emb-pr] to produce a runnable
-bundle for this package. Without it, three things go wrong for any package
-carrying code assets:
+That requires emb with [toyota-connected/emb_cli#128][emb-pr] (merged
+2026-07-28). Before it, three things went wrong for any package carrying code
+assets: `flutter build bundle` ran without `--target-platform` so the hooks
+built for Android; assembled bundles never staged the code asset into `lib/`
+where the loader looks for it; and the `--native-assets` probe used the old
+`native_assets.yaml` spelling.
 
-1. **No `--target-platform`.** `AotBuilder` invokes `flutter build bundle`
-   without one and Flutter defaults to `android-arm`, so the hooks build for
-   Android — `NativeAssetsManifest.json` keyed `android_arm`, library under
-   `native_assets/jniLibs/lib/armeabi-v7a/`. The engine looks itself up as
-   `linux_<arch>` at runtime, finds nothing, and the `@Native` bindings fail.
-2. **Code assets are not staged.** `BundleBuilder.assemble` never copies them
-   into the bundle's `lib/`, but the manifest resolves them by bare name, so the
-   loader has to find them there.
-3. **`_nativeAssets` probes `native_assets.yaml`**; Flutter emits
-   `native_assets.json`, so `--native-assets` was never passed.
-
-`tool/emb_bundle.sh` does all of this by hand and exists only until that PR
-lands — delete it then.
-
-One part of the problem is upstream in Flutter rather than emb: its linux
-code-asset path (`cCompilerConfigLinux`) insists on reading the app's
-`CMakeCache.txt` to match the compiler its **GTK desktop** target would use, and
-requires clang. An embedder app has no desktop build, so a minimal cache has to
-be synthesized. Flutter already supports skipping the lookup
-(`mustMatchAppBuild: false`), but nothing reaches it from `build bundle`.
+One part of that is upstream in Flutter rather than emb: its linux code-asset
+path (`cCompilerConfigLinux`) insists on reading the app's `CMakeCache.txt` to
+match the compiler its **GTK desktop** target would use, and requires clang. An
+embedder app has no desktop build, so emb synthesizes a minimal cache. Flutter
+already supports skipping the lookup (`mustMatchAppBuild: false`), but nothing
+reaches it from `build bundle` — when that is plumbed through, the shim can go.
 
 [emb-pr]: https://github.com/toyota-connected/emb_cli/pull/128
 

@@ -123,6 +123,39 @@ Map<String, String> _pkgConfigEnv(String sysroot) {
   };
 }
 
+/// ELF `e_machine` values for the architectures this package targets.
+const Map<String, int> _elfMachineFor = <String, int>{
+  'x64': 0x3E,
+  'arm64': 0xB7,
+  'riscv64': 0xF3,
+  'arm': 0x28,
+};
+
+/// The ELF `e_machine` of [path], or null if it is not an ELF file.
+///
+/// `e_machine` is a little-endian u16 at offset 18 of the header, which is the
+/// same place in both ELF32 and ELF64.
+int? _elfMachine(String path) {
+  final file = File(path);
+  if (!file.existsSync()) {
+    return null;
+  }
+  final handle = file.openSync();
+  try {
+    final header = handle.readSync(20);
+    if (header.length < 20 ||
+        header[0] != 0x7F ||
+        header[1] != 0x45 || // 'E'
+        header[2] != 0x4C || // 'L'
+        header[3] != 0x46) {
+      return null; // not ELF
+    }
+    return header[18] | (header[19] << 8);
+  } finally {
+    handle.closeSync();
+  }
+}
+
 bool _hasIhsHeaders(String dir) =>
     File('$dir/shared/include/ihs/platform_view.h').existsSync();
 
@@ -140,12 +173,17 @@ bool _hasIhsLibrary(String buildDir) =>
 /// at `<workspace>/app/shadertoy_view` next to `app/ihs-pv`) and beside a plain
 /// checkout. A `.stv_ihs_dir` file in the package root overrides everything,
 /// which is what a checkout living outside any workspace uses.
-_Ihs? _findIhs(String packageRoot) {
+_Ihs? _findIhs(String packageRoot, String archName) {
   final candidates = <String>[];
 
-  // Explicit local override: one line naming the checkout. Not tracked in git.
-  final override = File('$packageRoot.stv_ihs_dir');
-  if (override.existsSync()) {
+  // Explicit local overrides: one line naming the checkout. Not tracked in git.
+  // The per-arch file wins, because libihs_shared is architecture-specific —
+  // one checkout cannot serve both a host and a cross build.
+  for (final name in <String>['.stv_ihs_dir_$archName', '.stv_ihs_dir']) {
+    final override = File('$packageRoot$name');
+    if (!override.existsSync()) {
+      continue;
+    }
     final named = override.readAsStringSync().trim();
     if (named.isNotEmpty) {
       candidates.add(named);
@@ -166,16 +204,45 @@ _Ihs? _findIhs(String packageRoot) {
     dir = parent;
   }
 
+  final wanted = _elfMachineFor[archName];
+  final wrongArch = <String>[];
+
   for (final source in candidates) {
     if (!_hasIhsHeaders(source)) {
       continue;
     }
     for (final rel in _ihsBuildCandidates) {
       final buildDir = '$source/$rel';
-      if (_hasIhsLibrary(buildDir)) {
-        return _Ihs(source, buildDir);
+      if (!_hasIhsLibrary(buildDir)) {
+        continue;
       }
+      // Reject a libihs_shared built for a different architecture. Without this
+      // the link fails with "file in wrong format", which does not say which
+      // side is wrong or where the offending library came from.
+      final lib = Directory('$buildDir/shared')
+          .listSync()
+          .whereType<File>()
+          .firstWhere(
+            (f) => f.uri.pathSegments.last.startsWith('libihs_shared.so'),
+          );
+      final machine = _elfMachine(lib.path);
+      if (wanted != null && machine != null && machine != wanted) {
+        wrongArch.add('${lib.path} (e_machine 0x${machine.toRadixString(16)})');
+        continue;
+      }
+      return _Ihs(source, buildDir);
     }
+  }
+  if (wrongArch.isNotEmpty) {
+    throw StateError(
+      'Found libihs_shared, but built for the wrong architecture — this build '
+      'targets $archName (e_machine '
+      '0x${wanted?.toRadixString(16) ?? "?"}):\n'
+      '  ${wrongArch.join("\n  ")}\n'
+      'Point $packageRoot.stv_ihs_dir_$archName at an ivi-homescreen build '
+      'for $archName. The per-arch file takes precedence over .stv_ihs_dir, so '
+      'a host and a cross build can coexist.',
+    );
   }
   return null;
 }
@@ -233,7 +300,7 @@ void main(List<String> args) async {
       );
     }
 
-    final ihs = _findIhs(pkgRoot);
+    final ihs = _findIhs(pkgRoot, target.name);
     if (ihs == null) {
       throw StateError(
         'No ivi-homescreen checkout with libihs_shared built was found near '
@@ -242,7 +309,8 @@ void main(List<String> args) async {
         'and its ancestors, each containing shared/include/ihs/'
         'platform_view.h and one of '
         '${_ihsBuildCandidates.join("/")}/shared/libihs_shared.so.\n'
-        'Build ivi-homescreen, or write its path into $pkgRoot.stv_ihs_dir. '
+        'Build ivi-homescreen, or write its path into '
+        '$pkgRoot.stv_ihs_dir_${target.name} (or .stv_ihs_dir). '
         'Note that STV_IHS_DIR in your shell will NOT reach this hook — the '
         'Flutter hook runner does not forward the environment.',
       );
