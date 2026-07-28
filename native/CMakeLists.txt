@@ -71,14 +71,19 @@ pkg_check_modules(STV_DRM REQUIRED IMPORTED_TARGET libdrm)
 include(FetchContent)
 set(STV_SHADERTOY_CXX_REPO "https://github.com/jwinarske/shadertoy-cxx.git"
         CACHE STRING "shadertoy-cxx git remote")
-set(STV_SHADERTOY_CXX_TAG "07ca11d6c7b9"
+set(STV_SHADERTOY_CXX_TAG "8f24b88d6d4f"
         CACHE STRING "shadertoy-cxx revision to pin")
 
 # Both back-ends: the plugin picks one at runtime by probing which native
-# context the active ivi-homescreen backend answers with. SHADERTOY_VULKAN adds
-# no link-time weight — the SPIR-V compile shells out to glslangValidator
-# rather than linking glslang — but it does mean that binary has to exist on
-# the target for a Vulkan view to compile a shader.
+# context the active ivi-homescreen backend answers with.
+#
+# SHADERTOY_GLSLANG_LINK is left at AUTO: shadertoy-cxx links glslang when the
+# build can find it and otherwise shells out to glslangValidator/glslc, saying
+# which at configure time. That distinction is the difference between a missing
+# compiler being a build error and it being four black views on the target, so
+# read the configure output rather than assuming. A cross build only links it
+# if glslang is in the sysroot — it is not in the aarch64 one today, so those
+# builds still need glslangValidator installed on the device.
 set(SHADERTOY_GL ON CACHE STRING "" FORCE)
 set(SHADERTOY_VULKAN ON CACHE STRING "" FORCE)
 set(SHADERTOY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
