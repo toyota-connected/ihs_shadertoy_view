@@ -16,26 +16,63 @@ by Dart through native assets.
 |---|---|
 | `wayland-egl` | implemented; **verified running** — four views, zero copies (x86_64) |
 | `drm-kms-egl` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) |
-| `wayland-vulkan` | not implemented — view creation fails with a diagnostic |
-| `drm-kms-vulkan` | not implemented — view creation fails with a diagnostic |
+| `drm-kms-vulkan` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) — needs ivi-homescreen ≥ `b05d682b` |
+| `wayland-vulkan` | implemented; **not yet exercised** — same producer as `drm-kms-vulkan`, but no run on this backend |
 | `software` | not supported; there is no CPU floor yet |
+
+The Vulkan producer is chosen by probing the active backend (`ihs_pv_vulkan_context`
+before `ihs_pv_egl_context`), so it is not per-display-path any more than the EGL
+one is; `wayland-vulkan` is listed separately only because nothing has run there.
+
+`drm-kms-vulkan` additionally needs a host new enough to composite platform views
+at all. Before ivi-homescreen `b05d682b` that backend took the first Flutter
+backing store and discarded every platform-view layer, so views negotiated,
+allocated, and submitted with no error and simply never appeared. On an older
+host this plugin looks like it is doing nothing.
 
 The EGL path covers both Wayland and DRM/KMS through one producer: the ABI
 abstracts the display path, so the plugin only cares whether
 `ihs_pv_egl_context` answers and whether it was handed a `gbm_device`.
 
-Verified on two backends:
+Verified on three backends:
 
 - **`wayland-egl`**, x86_64 under Mutter — four views, 15 s.
 - **`drm-kms-egl`**, Raspberry Pi 5 (aarch64, v3d, DSI 800x1280) — four views,
   30 s, driving KMS directly with no compositor. This path borrows the shell's
   `gbm_device` rather than opening a render node, and the log confirms the
   fallback never fired.
+- **`drm-kms-vulkan`**, Raspberry Pi 5 (aarch64, v3d, HDMI 1280x1440) — four
+  views rendering concurrently, with the Flutter UI drawn over them: dropdowns
+  open and respond, and the composite is flicker-free. Descriptors held flat
+  across the run and Vulkan validation stayed silent.
 
-Both runs: every view built its ring, rendered, and submitted continuously with
+Every run: each view built its ring, rendered, and submitted continuously with
 zero submit failures, ring failures, or release-fence timeouts.
 
-Two things those runs surfaced that are worth knowing:
+## The Vulkan path needs a GLSL compiler on the target
+
+The EGL path hands GLSL to the driver, which compiles it. Vulkan consumes
+SPIR-V, and shadertoy-cxx produces it by **running `glslangValidator` (or
+`glslc`) as a subprocess**, so that binary has to exist on the device — not just
+on the build host. Without it every shader fails at compile time:
+
+```
+shadertoy: SPIR-V compilation failed (need glslangValidator or glslc on PATH,
+           or set SHADERTOY_GLSLANG)
+```
+
+Views still negotiate, allocate, and submit; they just render nothing, so the
+symptom is black views rather than an obvious build error. On Debian/Raspberry
+Pi OS: `apt install glslang-tools`. Recent glslang installs the binary as
+`glslang` and no longer ships the `glslangValidator` alias, so point
+`SHADERTOY_GLSLANG` at it (or symlink) if the search fails.
+
+This is a real deployment requirement, not a dev-only convenience: an image
+carrying this plugin on a Vulkan backend must include the compiler. Linking a
+compiler library into the engine instead, and dropping the subprocess, is the
+obvious fix and is not done yet.
+
+Two things the EGL runs surfaced that are worth knowing:
 
 - **The grant can name no format.** With an empty format list in the
   requirement — documented as "any the backend offers" —
