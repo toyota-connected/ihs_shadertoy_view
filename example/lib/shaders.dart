@@ -10,19 +10,38 @@
 // their license first.
 library;
 
-/// A shader body plus the label the picker shows for it.
+/// A shader plus the label the picker shows for it.
+///
+/// Either a bare Image body ([source]) or a Shadertoy JSON asset
+/// ([jsonAsset]). The two take different routes into the engine: a body is a
+/// string handed straight to `setShaderSource`, while multi-pass exists only in
+/// the JSON form, which the engine reads from a file — so the asset has to be
+/// unpacked to a real path first. See `_applyShader` in main.dart.
 class DemoShader {
-  const DemoShader(this.name, this.source);
+  const DemoShader.source(this.name, this.source) : jsonAsset = null;
+  const DemoShader.json(this.name, this.jsonAsset) : source = null;
 
   final String name;
-  final String source;
+  final String? source;
+  final String? jsonAsset;
+
+  bool get isMultipass => jsonAsset != null;
 }
 
+/// The four the grid opens with. Kept at four deliberately: the quad is what
+/// demonstrates one engine thread driving N views, and it stops being a
+/// demonstration if the count drifts with the length of the picker's list.
+/// Every entry in [demoShaders] is still selectable per cell.
+List<DemoShader> get initialShaders => demoShaders.take(4).toList();
+
 const List<DemoShader> demoShaders = <DemoShader>[
-  DemoShader('Plasma', _plasma),
-  DemoShader('Rings', _rings),
-  DemoShader('Tunnel', _tunnel),
-  DemoShader('Checker', _checker),
+  DemoShader.source('Plasma', _plasma),
+  DemoShader.source('Rings', _rings),
+  DemoShader.source('Tunnel', _tunnel),
+  DemoShader.source('Checker', _checker),
+  // Buffer A samples its own previous frame to build a decaying trail, and the
+  // Image pass reads Buffer A — the case a single-pass renderer cannot express.
+  DemoShader.json('Trail (multi-pass)', 'assets/feedback_trail.json'),
 ];
 
 /// Layered sine waves — the cheapest thing that still looks alive, so it is a

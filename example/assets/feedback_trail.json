@@ -1,0 +1,44 @@
+{
+  "Shader": {
+    "info": {
+      "name": "Feedback Trail",
+      "username": "shadertoy_view example"
+    },
+    "renderpass": [
+      {
+        "name": "Buffer A",
+        "type": "buffer",
+        "description": "Accumulates a decaying trail by sampling its own previous frame. Written for this example; not copied from shadertoy.com.",
+        "code": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    vec2 uv = fragCoord / iResolution.xy;\n    vec3 prev = texture(iChannel0, uv).rgb;\n    vec2 p = (2.0 * fragCoord - iResolution.xy) / iResolution.y;\n    vec2 orbit = 0.55 * vec2(cos(iTime * 1.1), sin(iTime * 1.7));\n    float d = length(p - orbit);\n    float head = smoothstep(0.09, 0.0, d);\n    vec3 tint = 0.5 + 0.5 * cos(vec3(0.0, 2.1, 4.2) + iTime * 0.7);\n    fragColor = vec4(prev * 0.955 + head * tint, 1.0);\n}",
+        "outputs": [
+          { "id": "a", "channel": 0 }
+        ],
+        "inputs": [
+          {
+            "channel": 0,
+            "ctype": "buffer",
+            "id": "a",
+            "sampler": { "filter": "linear", "wrap": "clamp" }
+          }
+        ]
+      },
+      {
+        "name": "Image",
+        "type": "image",
+        "description": "Displays Buffer A with a soft vignette.",
+        "code": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    vec2 uv = fragCoord / iResolution.xy;\n    vec3 c = texture(iChannel0, uv).rgb;\n    vec2 q = uv - 0.5;\n    c *= 1.0 - 0.8 * dot(q, q);\n    fragColor = vec4(c, 1.0);\n}",
+        "outputs": [
+          { "id": "out", "channel": 0 }
+        ],
+        "inputs": [
+          {
+            "channel": 0,
+            "ctype": "buffer",
+            "id": "a",
+            "sampler": { "filter": "linear", "wrap": "clamp" }
+          }
+        ]
+      }
+    ]
+  }
+}

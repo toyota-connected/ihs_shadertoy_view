@@ -10,7 +10,10 @@
 // the stats readout shows them being paced independently.
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:shadertoy_view/shadertoy_view.dart';
 
 import 'shaders.dart';
@@ -60,7 +63,7 @@ class _ShaderGridPageState extends State<ShaderGridPage> {
             // falls off the bottom — which is exactly what a 1280x720 window
             // on this grid does.
             const columns = 2;
-            final rows = (demoShaders.length + columns - 1) ~/ columns;
+            final rows = (initialShaders.length + columns - 1) ~/ columns;
             final cellWidth =
                 (constraints.maxWidth - (_gap * (columns - 1))) / columns;
             final cellHeight =
@@ -76,7 +79,7 @@ class _ShaderGridPageState extends State<ShaderGridPage> {
                   cellHeight > 0 ? cellWidth / cellHeight : 1.0,
               physics: const NeverScrollableScrollPhysics(),
               children: <Widget>[
-                for (final shader in demoShaders)
+                for (final shader in initialShaders)
                   ShaderCell(initial: shader),
               ],
             );
@@ -106,6 +109,11 @@ class _ShaderCellState extends State<ShaderCell> {
 
   void _onCreated(ShadertoyController controller) {
     setState(() => _controller = controller);
+    // The widget seeds a source-form shader itself; anything else has to be
+    // applied once the controller exists.
+    if (_current.isMultipass) {
+      _applyShader(_current);
+    }
     controller.compileError.addListener(() {
       final error = controller.compileError.value;
       if (error != null && mounted) {
@@ -118,7 +126,54 @@ class _ShaderCellState extends State<ShaderCell> {
 
   void _select(DemoShader shader) {
     setState(() => _current = shader);
-    _controller?.setShaderSource(shader.source);
+    _applyShader(shader);
+  }
+
+  /// Route a shader into the engine by the form it takes.
+  ///
+  /// A bare Image body goes straight across as a string. Multi-pass only exists
+  /// in Shadertoy's JSON, and the engine parses that from a file rather than a
+  /// buffer, so a bundled asset has to be written somewhere real first. Cached
+  /// under the temp dir: the file has to outlive this call, since the engine
+  /// reads it on its own thread.
+  Future<void> _applyShader(DemoShader shader) async {
+    final controller = _controller;
+    if (controller == null) {
+      return;
+    }
+    final asset = shader.jsonAsset;
+    if (asset == null) {
+      controller.setShaderSource(shader.source!);
+      return;
+    }
+    try {
+      final path = await _materializeAsset(asset);
+      if (!mounted) {
+        return;
+      }
+      controller.setShaderFile(path);
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${shader.name}: $e')),
+        );
+      }
+    }
+  }
+
+  static final Map<String, String> _assetPaths = <String, String>{};
+
+  static Future<String> _materializeAsset(String asset) async {
+    final cached = _assetPaths[asset];
+    if (cached != null) {
+      return cached;
+    }
+    final data = await rootBundle.loadString(asset);
+    final dir = await Directory.systemTemp.createTemp('shadertoy_view_');
+    final file = File('${dir.path}/${asset.split('/').last}');
+    await file.writeAsString(data);
+    _assetPaths[asset] = file.path;
+    return file.path;
   }
 
   void _togglePaused() {
@@ -152,7 +207,9 @@ class _ShaderCellState extends State<ShaderCell> {
                 top: Radius.circular(3),
               ),
               child: ShadertoyView(
-                shaderSource: widget.initial.source,
+                // Null for a multi-pass entry; _onCreated applies that form
+                // once the controller is available.
+                shaderSource: widget.initial.source ?? '',
                 onCreated: _onCreated,
               ),
             ),
