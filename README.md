@@ -16,7 +16,7 @@ by Dart through native assets.
 |---|---|
 | `wayland-egl` | implemented; **verified running** — four views, zero copies (x86_64) |
 | `drm-kms-egl` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) |
-| `drm-kms-vulkan` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) — needs ivi-homescreen ≥ `b05d682b` |
+| `drm-kms-vulkan` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) — see the host requirement below |
 | `wayland-vulkan` | implemented; **verified running** — four views (x86_64, RADV) |
 | `software` | not supported; there is no CPU floor yet |
 
@@ -27,15 +27,43 @@ scans a dma-buf out through KMS, while `wayland-vulkan` fell back to a WSI
 swapchain here (`dma-buf present disabled (modifiers=5)`) — so they are listed as
 separately verified rather than inferred from each other.
 
-`drm-kms-vulkan` additionally needs a host new enough to composite platform views
-at all. Before ivi-homescreen `b05d682b` that backend took the first Flutter
-backing store and discarded every platform-view layer, so views negotiated,
-allocated, and submitted with no error and simply never appeared. On an older
-host this plugin looks like it is doing nothing.
+`drm-kms-vulkan` needs a host new enough to composite platform views at all.
+Before ivi-homescreen `b05d682b` that backend took the first Flutter backing
+store and discarded every platform-view layer, so views negotiated, allocated,
+and submitted with no error and simply never appeared — on an older host this
+plugin looks like it is doing nothing.
+
+`d01a5a96` is the version to actually run against: between the two, the host
+learned to composite on the CPU-fence path as well, to advertise the dma-buf
+formats a grant chooses from, and to wait the producer's acquire fence instead
+of discarding it. Older hosts in that range render, but with the caveats noted
+further down.
 
 The EGL path covers both Wayland and DRM/KMS through one producer: the ABI
 abstracts the display path, so the plugin only cares whether
 `ihs_pv_egl_context` answers and whether it was handed a `gbm_device`.
+
+### What each renderer supports
+
+Both renderers run single- and multi-pass programs; they differ in which
+`iChannel` kinds resolve to something real.
+
+| | EGL / GLES | Vulkan |
+|---|---|---|
+| Single-pass Image | yes | yes |
+| Multi-pass (Common, Buffer A–D) | yes | yes |
+| `iChannel` ← Buffer A–D | yes | yes |
+| `iChannel` ← texture file | yes | yes |
+| `iChannel` ← cubemap | yes | **samples black** |
+| `iChannel` ← 3D volume | yes | **samples black** |
+| `iChannel` ← audio FFT | yes | **samples black** |
+| `iChannel` ← keyboard | all-zero (as Shadertoy stub) | all-zero |
+
+A Vulkan channel that is not a buffer or a texture samples a 1×1 black image
+rather than failing, so such a shader renders — just without that input. The
+cubemap and volume cases additionally need `samplerCube` / `sampler3D` image
+views to match the per-channel declaration the wrapper already emits, so they
+are a pair of changes rather than one.
 
 Verified on four backends:
 
@@ -59,9 +87,16 @@ zero submit failures, ring failures, or release-fence timeouts.
 ## The Vulkan path needs a GLSL compiler on the target
 
 The EGL path hands GLSL to the driver, which compiles it. Vulkan consumes
-SPIR-V, and shadertoy-cxx produces it by **running `glslangValidator` (or
-`glslc`) as a subprocess**, so that binary has to exist on the device — not just
-on the build host. Without it every shader fails at compile time:
+SPIR-V, and shadertoy-cxx produces it either by linking glslang or by **running
+`glslangValidator` (or `glslc`) as a subprocess** — `SHADERTOY_GLSLANG_LINK`
+chooses, and defaults to linking when the build can find glslang. This package
+leaves it at that default, so **read the configure output rather than
+assuming**: a build that links has already answered whether a compiler exists,
+while a build that shells out defers the question to the device.
+
+The aarch64 sysroot here has no glslang, so cross builds still take the
+subprocess path — which means the binary has to exist on the device, not just on
+the build host. Without it every shader fails at compile time:
 
 ```
 shadertoy: SPIR-V compilation failed (need glslangValidator or glslc on PATH,
@@ -74,26 +109,31 @@ Pi OS: `apt install glslang-tools`. Recent glslang installs the binary as
 `glslang` and no longer ships the `glslangValidator` alias, so point
 `SHADERTOY_GLSLANG` at it (or symlink) if the search fails.
 
-This is a real deployment requirement, not a dev-only convenience: an image
-carrying this plugin on a Vulkan backend must include the compiler. Linking a
-compiler library into the engine instead, and dropping the subprocess, is the
-obvious fix and is not done yet.
+So for any image built this way it is a real deployment requirement, not a
+dev-only convenience. Putting glslang in the target sysroot removes it: the
+build then links the compiler and the device needs nothing.
 
-Two things the EGL runs surfaced that are worth knowing:
+Two things earlier runs surfaced, both since fixed upstream:
 
-- **The grant can name no format.** With an empty format list in the
-  requirement — documented as "any the backend offers" —
-  `ihs_pv_negotiate` returns `IHS_PV_OK` with `grant.format.fourcc` left at 0.
-  gbm will allocate against a zero fourcc, but `eglCreateImageKHR` then rejects
-  the import with `EGL_BAD_MATCH`, so the failure surfaces late and reads like a
-  driver fault. The plugin substitutes XRGB8888 (ARGB8888 when `needsAlpha`) and
-  says so. This looks like an ivi-homescreen bug: a grant should carry the
-  format it chose.
-- **Explicit sync was not granted.** The requirement asks for
-  `EXPLICIT_PREFERRED`, but the grant honored implicit sync and
-  `ihs_pv_submit` returns no release fence, so pacing falls to `targetFps`
-  rather than to compositor backpressure. The explicit-sync path is therefore
-  written but not yet exercised on real hardware.
+- **The grant used to name no format.** With an empty format list in the
+  requirement — documented as "any the backend offers" — `ihs_pv_negotiate`
+  returned `IHS_PV_OK` with `grant.format.fourcc` left at 0, because the host
+  advertised no formats for the negotiation to choose from. gbm allocates
+  against a zero fourcc but `eglCreateImageKHR` then rejects the import with
+  `EGL_BAD_MATCH`, so the failure surfaced late and read like a driver fault.
+  Fixed in ivi-homescreen `5d6aacad`; the plugin keeps its XRGB8888 substitution
+  (ARGB8888 when `needsAlpha`) as a fallback for older hosts, and says when it
+  fires.
+- **Acquire fences were being dropped.** The grant *is* explicit — the producer
+  hands a `sync_file` to `ihs_pv_submit` on every frame — but the DRM Vulkan
+  backend never took it, so the compositor sampled buffers the producer could
+  still be writing. Fixed in ivi-homescreen `d01a5a96`.
+
+  This one is worth spelling out because the plugin's own log misleads: the
+  `implicit sync` in a view's first-frame line reports the **release** fence
+  coming back -1, not the grant's sync mode. Release fences are still not
+  returned, so pacing falls to `targetFps` rather than to compositor
+  backpressure.
 
 Known gaps, all deliberate at this stage rather than overlooked:
 
@@ -107,6 +147,10 @@ Known gaps, all deliberate at this stage rather than overlooked:
 - **Compile diagnostics go to stderr.** `stv_last_error` reports *that* a shader
   failed, not the GLSL log: shadertoy-cxx's `SetProgram` returns a bool and
   writes the log to stderr. A failed compile leaves the previous shader running.
+  Now addressable on the Vulkan path — a build that links glslang has the log
+  in-process rather than only on a pipe — but it is not plumbed through yet.
+- **Cubemap, 3D volume and audio channels sample black on Vulkan.** See the
+  support table above; the EGL path binds all three.
 - **`accept_gesture` / `reject_gesture` never fire.** The registry currently
   passes null for both (`kListener` in `platform_view_host.cc`), so a drag is
   reset by the cancel touch action instead.
@@ -217,8 +261,17 @@ ShadertoyView(
 ```
 
 `shaderPath` accepts a Shadertoy export/API `.json` (multi-pass, with the Common
-tab and Buffer A–D) or a bare `.frag`. Channel media resolves against
-`mediaDir`.
+tab and Buffer A–D) or a bare `.frag`.
+
+A texture channel names its image the way Shadertoy does — a src like
+`/media/a/<hash>.png` — which only means something joined to a local directory,
+so **set `mediaDir` before the shader**. Channels are resolved as the program is
+built, so a media directory arriving afterwards leaves that shader's textures
+black until it is reloaded. The engine reads both the shader and its media from
+the filesystem rather than from the asset bundle; `example/lib/main.dart`
+unpacks a bundled `.json` and its images into one temp directory and points
+`mediaDir` at it, which is the shortest path from a Flutter asset to a running
+shader.
 
 The `ShadertoyController` handed to `onCreated` drives the view at runtime:
 shader replacement, pause, time scale, target fps, media dir, audio, and a
@@ -259,5 +312,6 @@ Toyota Connected's `maplibre_view` and carry its copyright line.
 
 **Shaders are not covered by this license.** The plugin ships none. Shaders
 published on shadertoy.com are per-shader licensed and default to
-CC BY-NC-SA 3.0 — check before bundling one. The example's shaders were written
-for this repository.
+CC BY-NC-SA 3.0 — check before bundling one, and check the license of any media
+a shader's channels reference too. The example's shaders and its one texture
+were written and generated for this repository.
