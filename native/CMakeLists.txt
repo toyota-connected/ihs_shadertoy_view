@@ -98,6 +98,7 @@ add_library(shadertoy_view SHARED
         src/stv_api.cc
         src/stv_ihs_pv.cc
         src/stv_gl_engine.cc
+        src/stv_shared_audio.cc
         src/dmabuf_ring.cc
         src/stv_vk_export.cc
         src/stv_vk_producer.cc)

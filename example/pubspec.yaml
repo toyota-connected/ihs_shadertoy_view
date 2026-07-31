@@ -23,4 +23,5 @@ flutter:
   assets:
     - assets/feedback_trail.json
     - assets/textured.json
+    - assets/spectrum.json
     - assets/checker.png
