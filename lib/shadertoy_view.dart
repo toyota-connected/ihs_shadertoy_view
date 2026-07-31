@@ -19,8 +19,7 @@
 library;
 
 export 'src/ffi/stv.dart' show StvRenderer, StvResult;
-export 'src/shadertoy_controller.dart'
-    show ShadertoyController, ShadertoyStats;
+export 'src/shadertoy_controller.dart' show ShadertoyController, ShadertoyStats;
 export 'src/shadertoy_view.dart'
     show
         ShadertoyView,

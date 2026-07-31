@@ -537,9 +537,14 @@ void StvVkProducer::Impl::ApplyProgram(const shadertoy::ShaderProgram& program,
       this->program = program;
     } else {
       result = STV_ERR_COMPILE;
-      error =
-          "shader failed to compile or link; the diagnostic was written to "
-          "stderr";
+      // The compiler's own diagnostic, so stv_last_error can say which pass
+      // failed and on what line rather than only that something did. Falls
+      // back when a build predates the renderer reporting one, or when the
+      // failure was not the compiler's to explain.
+      error = renderer ? renderer->last_compile_log() : std::string();
+      if (error.empty()) {
+        error = "shader failed to compile or link";
+      }
     }
   } else {
     error = "shader could not be read or parsed";

@@ -566,12 +566,13 @@ void StvGlEngine::Impl::ApplyProgram(ViewState& state,
       state.has_program = true;
     } else {
       result = STV_ERR_COMPILE;
-      // shadertoy-cxx writes the GLSL compile and link logs to stderr and
-      // returns only a bool, so that is where the detail is until it grows a
-      // diagnostic sink. The previous program keeps running either way.
-      error =
-          "shader failed to compile or link; the GLSL log was written to "
-          "stderr";
+      // The GLSL log itself, so stv_last_error names the failing pass and line
+      // rather than pointing at a stderr nobody may be reading. The previous
+      // program keeps running either way.
+      error = state.renderer.last_compile_log();
+      if (error.empty()) {
+        error = "shader failed to compile or link";
+      }
     }
   } else {
     error = "shader could not be read or parsed";

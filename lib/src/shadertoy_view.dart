@@ -33,9 +33,8 @@ import 'shadertoy_controller.dart';
 const String kShadertoyViewType = 'views/shadertoy-view';
 
 /// Called once the embedder has created the view and assigned it an id.
-typedef ShadertoyViewCreatedCallback = void Function(
-  ShadertoyController controller,
-);
+typedef ShadertoyViewCreatedCallback =
+    void Function(ShadertoyController controller);
 
 bool _registered = false;
 
@@ -194,9 +193,10 @@ class _ShadertoyPlatformViewController extends PlatformViewController {
     this._onControllerReady,
   );
 
-
-  static const MethodChannel _channel =
-      MethodChannel('flutter/platform_views', StandardMethodCodec());
+  static const MethodChannel _channel = MethodChannel(
+    'flutter/platform_views',
+    StandardMethodCodec(),
+  );
 
   // Android MotionEvent actions. The flutter/platform_views 'touch' contract is
   // the Android motion-event shape: the embedder reads the action and pointer
@@ -256,8 +256,10 @@ class _ShadertoyPlatformViewController extends PlatformViewController {
     if (encoded == null) {
       return Uint8List(0);
     }
-    return encoded.buffer
-        .asUint8List(encoded.offsetInBytes, encoded.lengthInBytes);
+    return encoded.buffer.asUint8List(
+      encoded.offsetInBytes,
+      encoded.lengthInBytes,
+    );
   }
 
   /// [size] is the laid-out size of the view. It matters: the embedder has no
