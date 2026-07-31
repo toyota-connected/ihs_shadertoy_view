@@ -56,16 +56,17 @@ Both renderers run single- and multi-pass programs; they differ in which
 | `iChannel` ← texture file | yes | yes |
 | `iChannel` ← cubemap | yes | yes |
 | `iChannel` ← 3D volume | yes | yes (procedural noise) |
-| `iChannel` ← audio FFT | yes | **samples black** |
+| `iChannel` ← audio FFT | yes | yes |
 | `iChannel` ← keyboard | all-zero (as Shadertoy stub) | all-zero |
 
 Shadertoy publishes no volume format, so a volume channel is a deterministic
 32³ noise block on both renderers — seeded identically, so a shader looks the
 same on either rather than merely non-empty on each. Cubemaps take face 0 from
-the channel's src and faces 1–5 from `<stem>_<i><ext>` beside it.
+the channel's src and faces 1–5 from `<stem>_<i><ext>` beside it. An audio
+channel is a 512×2 capture texture, FFT on row 0 and waveform on row 1.
 
-An audio channel samples a 1×1 black image on Vulkan rather than failing, so
-such a shader renders — just without that input.
+Keyboard is all-zero on both, which is what Shadertoy's own stub is, so a
+shader reading it sees no keys held rather than nothing at all.
 
 Verified on four backends:
 
@@ -146,15 +147,13 @@ Known gaps, all deliberate at this stage rather than overlooked:
 - **Renegotiation is implemented but untested on real hardware.** A revoked
   grant re-runs `ihs_pv_negotiate` and rebuilds the ring at the new format; the
   mode-switch drill that would prove it has not been run.
-- **Audio channels sample black on Vulkan.** The EGL path binds a live FFT
-  texture; the Vulkan renderer has no audio channel yet. See the support table
-  above.
+- **Audio capture is per-view, not shared.** Each view that binds an audio
+  channel opens its own capture source, so four views mean four devices rather
+  than one FFT fanned out to all of them.
 - **`accept_gesture` / `reject_gesture` never fire.** The registry currently
   passes null for both (`kListener` in `platform_view_host.cc`), so a drag is
   reset by the cancel touch action instead.
-- **Audio is per-view, not fanned out.** `stv_set_audio_enabled` reaches the
-  renderer, but the shared capture source that feeds N views one FFT is not
-  wired yet.
+
 
 ## Requirements
 

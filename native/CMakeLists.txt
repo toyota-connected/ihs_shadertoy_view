@@ -71,7 +71,7 @@ pkg_check_modules(STV_DRM REQUIRED IMPORTED_TARGET libdrm)
 include(FetchContent)
 set(STV_SHADERTOY_CXX_REPO "https://github.com/jwinarske/shadertoy-cxx.git"
         CACHE STRING "shadertoy-cxx git remote")
-set(STV_SHADERTOY_CXX_TAG "4dee9515c54f"
+set(STV_SHADERTOY_CXX_TAG "0c73ea735429"
         CACHE STRING "shadertoy-cxx revision to pin")
 
 # Both back-ends: the plugin picks one at runtime by probing which native

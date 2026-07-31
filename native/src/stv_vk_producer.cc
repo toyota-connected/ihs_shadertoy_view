@@ -272,6 +272,7 @@ struct StvVkProducer::Impl {
   double logical_width{0.0};
   double logical_height{0.0};
   std::string media_dir;
+  bool audio_enabled{true};
   bool suspended{false};
   bool ring_dirty{true};
   bool inert{false};
@@ -860,6 +861,7 @@ std::unique_ptr<StvVkProducer> StvVkProducer::Create(IhsPlatformView* view,
   impl.logical_width = logical_width;
   impl.logical_height = logical_height;
   impl.media_dir = config.media_dir;
+  impl.audio_enabled = config.audio_enabled;
   impl.target_fps = ClampFps(config.target_fps);
   impl.clock.SetScale(config.time_scale);
   impl.clock.SetRunning(!config.paused);
@@ -906,6 +908,10 @@ std::unique_ptr<StvVkProducer> StvVkProducer::Create(IhsPlatformView* view,
   // resolved as the program is built, so setting this afterwards would leave
   // the first shader's channels black.
   impl.renderer->SetMediaDir(impl.media_dir);
+  // Before the first program, so a shader with an audio channel opens capture
+  // (or does not) according to the view's configuration rather than the
+  // renderer's default.
+  impl.renderer->SetAudioEnabled(impl.audio_enabled);
 
   auto shared = std::make_shared<SharedState>();
   shared->stats.struct_size = sizeof(StvStats);
@@ -1060,11 +1066,13 @@ void StvVkProducer::SetMediaDir(std::string dir) {
   });
 }
 
-void StvVkProducer::SetAudioEnabled(bool /*enabled*/) {
-  // Buffer and texture channels bind, but the Vulkan renderer still samples a
-  // black stub for an audio channel, so there is nothing for a capture source
-  // to feed. Accepted and ignored rather than failing, so a controller can
-  // drive either backend uniformly.
+void StvVkProducer::SetAudioEnabled(bool enabled) {
+  impl_->Post([p = impl_.get(), enabled]() {
+    p->audio_enabled = enabled;
+    if (p->renderer) {
+      p->renderer->SetAudioEnabled(enabled);
+    }
+  });
 }
 
 void StvVkProducer::SetTargetFps(double fps) {
