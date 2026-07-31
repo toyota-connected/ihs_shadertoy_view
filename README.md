@@ -54,16 +54,18 @@ Both renderers run single- and multi-pass programs; they differ in which
 | Multi-pass (Common, Buffer A–D) | yes | yes |
 | `iChannel` ← Buffer A–D | yes | yes |
 | `iChannel` ← texture file | yes | yes |
-| `iChannel` ← cubemap | yes | **samples black** |
-| `iChannel` ← 3D volume | yes | **samples black** |
+| `iChannel` ← cubemap | yes | yes |
+| `iChannel` ← 3D volume | yes | yes (procedural noise) |
 | `iChannel` ← audio FFT | yes | **samples black** |
 | `iChannel` ← keyboard | all-zero (as Shadertoy stub) | all-zero |
 
-A Vulkan channel that is not a buffer or a texture samples a 1×1 black image
-rather than failing, so such a shader renders — just without that input. The
-cubemap and volume cases additionally need `samplerCube` / `sampler3D` image
-views to match the per-channel declaration the wrapper already emits, so they
-are a pair of changes rather than one.
+Shadertoy publishes no volume format, so a volume channel is a deterministic
+32³ noise block on both renderers — seeded identically, so a shader looks the
+same on either rather than merely non-empty on each. Cubemaps take face 0 from
+the channel's src and faces 1–5 from `<stem>_<i><ext>` beside it.
+
+An audio channel samples a 1×1 black image on Vulkan rather than failing, so
+such a shader renders — just without that input.
 
 Verified on four backends:
 
@@ -144,13 +146,9 @@ Known gaps, all deliberate at this stage rather than overlooked:
 - **Renegotiation is implemented but untested on real hardware.** A revoked
   grant re-runs `ihs_pv_negotiate` and rebuilds the ring at the new format; the
   mode-switch drill that would prove it has not been run.
-- **Compile diagnostics go to stderr.** `stv_last_error` reports *that* a shader
-  failed, not the GLSL log: shadertoy-cxx's `SetProgram` returns a bool and
-  writes the log to stderr. A failed compile leaves the previous shader running.
-  Now addressable on the Vulkan path — a build that links glslang has the log
-  in-process rather than only on a pipe — but it is not plumbed through yet.
-- **Cubemap, 3D volume and audio channels sample black on Vulkan.** See the
-  support table above; the EGL path binds all three.
+- **Audio channels sample black on Vulkan.** The EGL path binds a live FFT
+  texture; the Vulkan renderer has no audio channel yet. See the support table
+  above.
 - **`accept_gesture` / `reject_gesture` never fire.** The registry currently
   passes null for both (`kListener` in `platform_view_host.cc`), so a drag is
   reset by the cancel touch action instead.
@@ -276,7 +274,12 @@ shader.
 The `ShadertoyController` handed to `onCreated` drives the view at runtime:
 shader replacement, pause, time scale, target fps, media dir, audio, and a
 `compileError` listenable. Shader changes are asynchronous — the compile needs
-the render thread's GL context — so watch `compileError` for the outcome.
+the render thread's context — so watch `compileError` for the outcome.
+
+`compileError` carries the compiler's own text, not just the fact of a failure:
+the pass that failed, the line, and every error rather than only the first. A
+failed compile leaves the previous shader running, so it can be shown without
+the view going blank.
 
 **Playlists are Dart-side**, a timer over `setShaderFile`, so cycling policy
 stays where the app can see and change it rather than behind the C ABI.
