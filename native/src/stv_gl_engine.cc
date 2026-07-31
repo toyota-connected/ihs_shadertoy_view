@@ -54,6 +54,7 @@
 #include "dmabuf_ring.h"
 #include "mouse_state.h"
 #include "pausable_clock.h"
+#include "stv_shared_audio.h"
 
 namespace plugin_shadertoy_view {
 namespace {
@@ -156,6 +157,14 @@ struct ViewState {
   double logical_width{0.0};
   double logical_height{0.0};
   std::string media_dir;
+  // Handle on the process-wide capture device. Held per view so the device is
+  // released when the last view using audio goes away, rather than staying
+  // open for the life of the process.
+  std::shared_ptr<shadertoy::AudioSource> audio;
+  // Capture is permitted for this view (policy), and the program running in it
+  // actually samples an audio channel (fact). Both must hold to take a handle.
+  bool audio_enabled{true};
+  bool program_uses_audio{false};
 
   bool suspended{false};
   bool ring_dirty{true};
@@ -304,6 +313,15 @@ struct StvGlEngine::Impl {
   void DrainCommands();
   void RenderView(ViewState& state) const;
   [[nodiscard]] bool EnsureRing(ViewState& state) const;
+  // Hand @p state the shared capture device, or take it away, according to
+  // its audio_enabled and program_uses_audio.
+  //
+  // An injected source is "custom" to the renderer, which then leaves Start
+  // and Stop to whoever injected it -- so what a view gets is expressed by
+  // which source it is handed rather than by calling SetAudioEnabled, which
+  // the renderer ignores once a source has been set.
+  static void ApplySharedAudio(ViewState& state);
+
   static void ApplyProgram(ViewState& state,
                            const shadertoy::ShaderProgram& program,
                            int32_t io_result);
@@ -553,6 +571,15 @@ void StvGlEngine::Impl::RenderView(ViewState& state) const {
   PublishStats(state);
 }
 
+void StvGlEngine::Impl::ApplySharedAudio(ViewState& state) {
+  // Dropping the handle here is what closes the device: once no view running
+  // an audio shader holds one, the last reference goes and capture stops.
+  state.audio = state.audio_enabled && state.program_uses_audio
+                    ? StvSharedAudio::Acquire()
+                    : StvSharedAudio::Silence();
+  state.renderer.SetAudioSource(state.audio);
+}
+
 void StvGlEngine::Impl::ApplyProgram(ViewState& state,
                                      const shadertoy::ShaderProgram& program,
                                      int32_t io_result) {
@@ -564,6 +591,10 @@ void StvGlEngine::Impl::ApplyProgram(ViewState& state,
     }
     if (state.renderer.SetProgram(program)) {
       state.has_program = true;
+      // Re-asked per program, not per view: a view switched to a shader with
+      // no audio channel must give the device back.
+      state.program_uses_audio = ProgramUsesAudio(program);
+      ApplySharedAudio(state);
     } else {
       result = STV_ERR_COMPILE;
       // The GLSL log itself, so stv_last_error names the failing pass and line
@@ -722,7 +753,9 @@ void StvGlEngine::AddView(IhsPlatformView* view,
     state->shared = shared;
     state->clock.SetScale(config.time_scale);
     state->clock.SetRunning(!config.paused);
-    state->renderer.SetAudioEnabled(config.audio_enabled);
+    // One capture device for every view, rather than one per view.
+    state->audio_enabled = config.audio_enabled;
+    Impl::ApplySharedAudio(*state);
     if (!config.media_dir.empty()) {
       state->renderer.SetMediaDir(config.media_dir);
     }
@@ -892,7 +925,8 @@ void StvGlEngine::SetMediaDir(int32_t id, std::string dir) {
 
 void StvGlEngine::SetAudioEnabled(int32_t id, bool enabled) {
   impl_->PostToView(id, [enabled](ViewState& state) {
-    state.renderer.SetAudioEnabled(enabled);
+    state.audio_enabled = enabled;
+    Impl::ApplySharedAudio(state);
   });
 }
 

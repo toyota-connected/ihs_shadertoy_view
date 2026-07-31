@@ -60,6 +60,11 @@ const List<DemoShader> demoShaders = <DemoShader>[
     'assets/textured.json',
     media: <String>['assets/checker.png'],
   ),
+  // Samples an audio channel. Pick it in more than one cell to see the sharing:
+  // every view reads the same capture, so their bars move in lockstep rather
+  // than each opening its own microphone. Picking anything else back gives the
+  // device up — capture follows the shader, not the view.
+  DemoShader.json('Spectrum (audio)', 'assets/spectrum.json'),
 ];
 
 /// Layered sine waves — the cheapest thing that still looks alive, so it is a

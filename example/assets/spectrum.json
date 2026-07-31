@@ -1,0 +1,28 @@
+{
+  "Shader": {
+    "info": {
+      "name": "Spectrum",
+      "username": "shadertoy_view example"
+    },
+    "renderpass": [
+      {
+        "name": "Image",
+        "type": "image",
+        "description": "Draws the audio channel directly: the FFT row as bars and the waveform row as a line. Written for this example; not copied from shadertoy.com. Every cell showing this reads the one shared capture, so they should move together.",
+        "code": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    vec2 uv = fragCoord / iResolution.xy;\n    // Row 0 is the FFT, row 1 the raw waveform.\n    float fft = texture(iChannel0, vec2(uv.x, 0.25)).r;\n    float wave = texture(iChannel0, vec2(uv.x, 0.75)).r;\n    // Bar chart from the FFT row, with a soft edge so the top is readable.\n    float bar = smoothstep(fft, fft - 0.02, uv.y);\n    // The waveform is centered on 0.5, so draw it as a thin line about that.\n    float line = smoothstep(0.012, 0.0, abs(uv.y - wave));\n    vec3 col = mix(vec3(0.02, 0.03, 0.08), vec3(0.15, 0.55, 0.95), bar);\n    col += vec3(1.0, 0.75, 0.3) * line;\n    fragColor = vec4(col, 1.0);\n}",
+        "outputs": [
+          { "id": "out", "channel": 0 }
+        ],
+        "inputs": [
+          {
+            "channel": 0,
+            "ctype": "mic",
+            "id": "mic",
+            "src": "/media/a/mic.mp3",
+            "sampler": { "filter": "linear", "wrap": "clamp", "vflip": "false" }
+          }
+        ]
+      }
+    ]
+  }
+}

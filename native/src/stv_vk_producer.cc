@@ -48,6 +48,7 @@
 
 #include "mouse_state.h"
 #include "pausable_clock.h"
+#include "stv_shared_audio.h"
 #include "stv_vk_export.h"
 
 namespace plugin_shadertoy_view {
@@ -273,6 +274,11 @@ struct StvVkProducer::Impl {
   double logical_height{0.0};
   std::string media_dir;
   bool audio_enabled{true};
+  // Whether the running program actually samples an audio channel. Capture is
+  // taken only when it does and audio_enabled permits it.
+  bool program_uses_audio{false};
+  // Handle on the process-wide capture device; see ApplySharedAudio.
+  std::shared_ptr<shadertoy::AudioSource> audio;
   bool suspended{false};
   bool ring_dirty{true};
   bool inert{false};
@@ -342,6 +348,14 @@ struct StvVkProducer::Impl {
   [[nodiscard]] bool EnsureRing();
   void DestroyRing();
   void ApplyProgram(const shadertoy::ShaderProgram& program, int32_t io_result);
+  /// Give the renderer the shared capture device, or take it away, according
+  /// to audio_enabled and program_uses_audio.
+  ///
+  /// One device serves every view. Unlike the GL engine, whose views share one
+  /// thread, each producer here has its own -- so several of them call Fill on
+  /// the same source concurrently, which is why the shared wrapper serializes
+  /// rather than merely being shared.
+  void ApplySharedAudio();
   void RenderFrame();
   void PublishStats();
   void ThreadMain();
@@ -528,6 +542,17 @@ void StvVkProducer::Impl::DestroyRing() {
   }
 }
 
+void StvVkProducer::Impl::ApplySharedAudio() {
+  if (!renderer) {
+    return;
+  }
+  // Dropping the handle here is what closes the device: once no view running
+  // an audio shader holds one, the last reference goes and capture stops.
+  audio = audio_enabled && program_uses_audio ? StvSharedAudio::Acquire()
+                                              : StvSharedAudio::Silence();
+  renderer->SetAudioSource(audio);
+}
+
 void StvVkProducer::Impl::ApplyProgram(const shadertoy::ShaderProgram& program,
                                        int32_t io_result) {
   int32_t result = io_result;
@@ -536,6 +561,10 @@ void StvVkProducer::Impl::ApplyProgram(const shadertoy::ShaderProgram& program,
     if (renderer && renderer->SetProgram(program)) {
       has_program = true;
       this->program = program;
+      // Re-asked per program, not per view: a view switched to a shader with
+      // no audio channel must give the device back.
+      program_uses_audio = ProgramUsesAudio(program);
+      ApplySharedAudio();
     } else {
       result = STV_ERR_COMPILE;
       // The compiler's own diagnostic, so stv_last_error can say which pass
@@ -809,6 +838,10 @@ void StvVkProducer::Impl::ThreadMain() {
 
   DestroyRing();
   renderer.reset();
+  // Release the view's claim on the shared capture device here rather than
+  // waiting for Impl to be destroyed, so the last view to shut down closes the
+  // microphone at teardown.
+  audio.reset();
   if (command_pool != VK_NULL_HANDLE) {
     api.DestroyCommandPool(device, command_pool, nullptr);
     command_pool = VK_NULL_HANDLE;
@@ -908,10 +941,11 @@ std::unique_ptr<StvVkProducer> StvVkProducer::Create(IhsPlatformView* view,
   // resolved as the program is built, so setting this afterwards would leave
   // the first shader's channels black.
   impl.renderer->SetMediaDir(impl.media_dir);
-  // Before the first program, so a shader with an audio channel opens capture
-  // (or does not) according to the view's configuration rather than the
-  // renderer's default.
-  impl.renderer->SetAudioEnabled(impl.audio_enabled);
+  // Before the first program: this hands the renderer a source, which stops it
+  // from ever opening a microphone of its own. No program is loaded yet, so
+  // what it gets here is silence -- capture is taken only once a shader that
+  // samples an audio channel arrives.
+  impl.ApplySharedAudio();
 
   auto shared = std::make_shared<SharedState>();
   shared->stats.struct_size = sizeof(StvStats);
@@ -1069,9 +1103,7 @@ void StvVkProducer::SetMediaDir(std::string dir) {
 void StvVkProducer::SetAudioEnabled(bool enabled) {
   impl_->Post([p = impl_.get(), enabled]() {
     p->audio_enabled = enabled;
-    if (p->renderer) {
-      p->renderer->SetAudioEnabled(enabled);
-    }
+    p->ApplySharedAudio();
   });
 }
 

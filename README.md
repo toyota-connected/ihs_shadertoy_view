@@ -65,6 +65,13 @@ same on either rather than merely non-empty on each. Cubemaps take face 0 from
 the channel's src and faces 1–5 from `<stem>_<i><ext>` beside it. An audio
 channel is a 512×2 capture texture, FFT on row 0 and waveform on row 1.
 
+Capture is shared: one device serves every view, opened the first time some
+shader samples an audio channel and closed when the last one stops. A view's
+claim on the device follows the program it is running, not the fact that it was
+created with audio permitted — switch a view to a shader with no audio channel
+and it gives the device back. `stv_set_audio_enabled` is the policy on top of
+that: off means silence regardless of what the shader asks for.
+
 Keyboard is all-zero on both, which is what Shadertoy's own stub is, so a
 shader reading it sees no keys held rather than nothing at all.
 
@@ -165,9 +172,6 @@ not this repository's to close:
   dead code until the host grows that path. It was previously described as
   implemented-but-untested, which pointed at the wrong half: it is not a drill
   waiting to be run.
-- **Audio capture is per-view, not shared.** Each view that binds an audio
-  channel opens its own capture source, so four views mean four devices rather
-  than one FFT fanned out to all of them.
 - **`accept_gesture` / `reject_gesture` never fire.** The registry currently
   passes null for both (`kListener` in `platform_view_host.cc`), so a drag is
   reset by the cancel touch action instead.

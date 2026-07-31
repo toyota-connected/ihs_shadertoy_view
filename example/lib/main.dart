@@ -232,6 +232,10 @@ class _ShaderCellState extends State<ShaderCell> {
                 // Null for a multi-pass entry; _onCreated applies that form
                 // once the controller is available.
                 shaderSource: widget.initial.source ?? '',
+                // Permission, not an open device: the engine takes the
+                // microphone only while a shader that samples an audio channel
+                // is loaded, so this costs nothing until 'Spectrum' is picked.
+                audioEnabled: true,
                 onCreated: _onCreated,
               ),
             ),
