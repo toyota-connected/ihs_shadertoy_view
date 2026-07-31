@@ -138,15 +138,33 @@ Two things earlier runs surfaced, both since fixed upstream:
   returned, so pacing falls to `targetFps` rather than to compositor
   backpressure.
 
-Known gaps, all deliberate at this stage rather than overlooked:
+Known gaps. Most are deliberate at this stage; the renegotiation one is
+not this repository's to close:
 
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
   Shadertoy frame is not a useful fallback.
-- **Renegotiation is implemented but untested on real hardware.** A revoked
-  grant re-runs `ihs_pv_negotiate` and rebuilds the ring at the new format; the
-  mode-switch drill that would prove it has not been run.
+- **Renegotiation is unreachable rather than untested.** This plugin handles
+  `IhsPvCallbacks::renegotiate` by re-running `ihs_pv_negotiate` and rebuilding
+  the ring at the new format. The host never fires it: the registry stores the
+  callbacks table but has no call site for `renegotiate` on any backend, leased
+  DRM included — a revoked lease is handled at process level by
+  `lease_on_revoke` (exit or gate), not by renegotiating views.
+
+  Of the two triggers the ABI names, one is delivered by a different route and
+  the other not at all. **Plane pressure** is reported through the accessor
+  rather than the callback: a view that loses its plane reads
+  `ihs_pv_grant_drm_plane_id()` as 0, which a direct-scanout producer polls to
+  see that its zero-GPU path is not being honored. **An output or mode change**
+  has no path — `DrmOutputProvider::SupportsHotplug()` returns false because
+  the udev monitor that would diff the connector set is not wired, and nothing
+  connects the output layer to the platform-view registry.
+
+  So unplugging a display produces nothing to observe, and this handler stays
+  dead code until the host grows that path. It was previously described as
+  implemented-but-untested, which pointed at the wrong half: it is not a drill
+  waiting to be run.
 - **Audio capture is per-view, not shared.** Each view that binds an audio
   channel opens its own capture source, so four views mean four devices rather
   than one FFT fanned out to all of them.
