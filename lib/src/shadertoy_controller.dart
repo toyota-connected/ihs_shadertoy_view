@@ -131,6 +131,25 @@ class ShadertoyController {
     }
   }
 
+  /// Directory the engine resolves a shader's channel media against.
+  ///
+  /// A Shadertoy export names its media as a src like `/media/a/<hash>.png`,
+  /// which only means something joined to a local directory. Set this *before*
+  /// [setShaderFile]: channels are resolved as the program is built, so a
+  /// media directory arriving afterwards leaves the shader's textures black
+  /// until it is reloaded.
+  void setMediaDir(String dir) {
+    if (_disposed) {
+      return;
+    }
+    final ptr = dir.toNativeUtf8();
+    try {
+      ffi.stv_set_media_dir(viewId, ptr.cast<Char>());
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
   /// Hold or release the shader clock. iTime stops advancing while paused and
   /// resumes without a jump; the view keeps its last frame and stops consuming
   /// GPU.

@@ -50,9 +50,7 @@ class _ShaderGridPageState extends State<ShaderGridPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('shadertoy_view — 4 independent views'),
-      ),
+      appBar: AppBar(title: const Text('shadertoy_view — 4 independent views')),
       body: Padding(
         padding: const EdgeInsets.all(_gap),
         child: LayoutBuilder(
@@ -75,8 +73,7 @@ class _ShaderGridPageState extends State<ShaderGridPage> {
               // Guard the ratio: a viewport can be reported at zero height for
               // a frame during startup or a mode change, and GridView rejects
               // a non-finite aspect.
-              childAspectRatio:
-                  cellHeight > 0 ? cellWidth / cellHeight : 1.0,
+              childAspectRatio: cellHeight > 0 ? cellWidth / cellHeight : 1.0,
               physics: const NeverScrollableScrollPhysics(),
               children: <Widget>[
                 for (final shader in initialShaders)
@@ -117,9 +114,9 @@ class _ShaderCellState extends State<ShaderCell> {
     controller.compileError.addListener(() {
       final error = controller.compileError.value;
       if (error != null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${_current.name}: $error')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('${_current.name}: $error')));
       }
     });
   }
@@ -148,30 +145,55 @@ class _ShaderCellState extends State<ShaderCell> {
     }
     try {
       final path = await _materializeAsset(asset);
+      // Media first: a texture channel is resolved as the program is built, so
+      // pointing the engine at the directory afterwards would leave the first
+      // frames sampling black.
+      for (final String m in shader.media) {
+        await _materializeAsset(m, intoDirOf: asset);
+      }
       if (!mounted) {
         return;
+      }
+      if (shader.media.isNotEmpty) {
+        controller.setMediaDir(File(path).parent.path);
       }
       controller.setShaderFile(path);
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${shader.name}: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('${shader.name}: $e')));
       }
     }
   }
 
   static final Map<String, String> _assetPaths = <String, String>{};
 
-  static Future<String> _materializeAsset(String asset) async {
+  /// Unpack a bundled asset to a real path.
+  ///
+  /// [intoDirOf] places it beside an already-unpacked asset, which is how a
+  /// shader's media ends up in one directory the engine can be pointed at.
+  /// Binary assets (textures) are read as bytes; reading them as a string
+  /// would corrupt them.
+  static Future<String> _materializeAsset(
+    String asset, {
+    String? intoDirOf,
+  }) async {
     final cached = _assetPaths[asset];
     if (cached != null) {
       return cached;
     }
-    final data = await rootBundle.loadString(asset);
-    final dir = await Directory.systemTemp.createTemp('shadertoy_view_');
-    final file = File('${dir.path}/${asset.split('/').last}');
-    await file.writeAsString(data);
+    final String dirPath;
+    if (intoDirOf != null && _assetPaths[intoDirOf] != null) {
+      dirPath = File(_assetPaths[intoDirOf]!).parent.path;
+    } else {
+      dirPath = (await Directory.systemTemp.createTemp('shadertoy_view_')).path;
+    }
+    final data = await rootBundle.load(asset);
+    final file = File('$dirPath/${asset.split('/').last}');
+    await file.writeAsBytes(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+    );
     _assetPaths[asset] = file.path;
     return file.path;
   }
@@ -287,8 +309,8 @@ class _ControlBar extends StatelessWidget {
               stats == null
                   ? '—'
                   : '${stats.fps.toStringAsFixed(0)} fps  '
-                      '${stats.width}x${stats.height}'
-                      '${stats.explicitSync ? '  sync' : ''}',
+                        '${stats.width}x${stats.height}'
+                        '${stats.explicitSync ? '  sync' : ''}',
               textAlign: TextAlign.right,
               style: Theme.of(context).textTheme.bodySmall,
               overflow: TextOverflow.ellipsis,

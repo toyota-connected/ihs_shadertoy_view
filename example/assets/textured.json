@@ -1,0 +1,28 @@
+{
+  "Shader": {
+    "info": {
+      "name": "Textured",
+      "username": "shadertoy_view example"
+    },
+    "renderpass": [
+      {
+        "name": "Image",
+        "type": "image",
+        "description": "Samples a texture channel, scrolling and tinting it so a static bind is distinguishable from a live one. Written for this example; not copied from shadertoy.com.",
+        "code": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    vec2 uv = fragCoord / iResolution.xy;\n    uv.x += iTime * 0.05;\n    vec3 tex = texture(iChannel0, uv * 2.0).rgb;\n    float pulse = 0.75 + 0.25 * sin(iTime * 1.5);\n    fragColor = vec4(tex * pulse, 1.0);\n}",
+        "outputs": [
+          { "id": "out", "channel": 0 }
+        ],
+        "inputs": [
+          {
+            "channel": 0,
+            "ctype": "texture",
+            "id": "checker",
+            "src": "/media/a/checker.png",
+            "sampler": { "filter": "nearest", "wrap": "repeat", "vflip": "true" }
+          }
+        ]
+      }
+    ]
+  }
+}

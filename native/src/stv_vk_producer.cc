@@ -276,6 +276,10 @@ struct StvVkProducer::Impl {
   bool ring_dirty{true};
   bool inert{false};
   bool has_program{false};
+  // Retained so SetMediaDir can re-apply it: texture channels are resolved
+  // while the program is built, so changing the media dir afterwards has no
+  // effect until the program is rebuilt.
+  shadertoy::ShaderProgram program{};
   bool submit_error_logged{false};
   uint64_t frame{0};
   double target_fps{kDefaultTargetFps};
@@ -530,6 +534,7 @@ void StvVkProducer::Impl::ApplyProgram(const shadertoy::ShaderProgram& program,
   if (result == STV_OK) {
     if (renderer && renderer->SetProgram(program)) {
       has_program = true;
+      this->program = program;
     } else {
       result = STV_ERR_COMPILE;
       error =
@@ -892,6 +897,10 @@ std::unique_ptr<StvVkProducer> StvVkProducer::Create(IhsPlatformView* view,
   if (!impl.renderer) {
     return nullptr;
   }
+  // Before the first program: a texture channel's "/media/a/<hash>.png" is
+  // resolved as the program is built, so setting this afterwards would leave
+  // the first shader's channels black.
+  impl.renderer->SetMediaDir(impl.media_dir);
 
   auto shared = std::make_shared<SharedState>();
   shared->stats.struct_size = sizeof(StvStats);
@@ -1027,14 +1036,30 @@ void StvVkProducer::RestartTime() {
 }
 
 void StvVkProducer::SetMediaDir(std::string dir) {
-  impl_->Post(
-      [p = impl_.get(), dir = std::move(dir)]() { p->media_dir = dir; });
+  impl_->Post([p = impl_.get(), dir = std::move(dir)]() {
+    p->media_dir = dir;
+    if (!p->renderer) {
+      return;
+    }
+    p->renderer->SetMediaDir(dir);
+    // Channels resolve when the program is built, so a media dir arriving
+    // after the shader would otherwise never be consulted. Re-apply what is
+    // running rather than making the caller reload it.
+    if (p->has_program) {
+      // A copy: ApplyProgram reassigns the retained program, and handing it a
+      // reference to that same member would be a self-assignment to reason
+      // about for no gain.
+      const shadertoy::ShaderProgram current = p->program;
+      p->ApplyProgram(current, STV_OK);
+    }
+  });
 }
 
 void StvVkProducer::SetAudioEnabled(bool /*enabled*/) {
-  // The Vulkan renderer does not bind channel inputs yet, so there is nothing
-  // for an audio source to feed. Accepted and ignored rather than failing, so a
-  // controller can drive either backend uniformly.
+  // Buffer and texture channels bind, but the Vulkan renderer still samples a
+  // black stub for an audio channel, so there is nothing for a capture source
+  // to feed. Accepted and ignored rather than failing, so a controller can
+  // drive either backend uniformly.
 }
 
 void StvVkProducer::SetTargetFps(double fps) {

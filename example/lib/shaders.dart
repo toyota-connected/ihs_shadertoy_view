@@ -18,12 +18,22 @@ library;
 /// the JSON form, which the engine reads from a file — so the asset has to be
 /// unpacked to a real path first. See `_applyShader` in main.dart.
 class DemoShader {
-  const DemoShader.source(this.name, this.source) : jsonAsset = null;
-  const DemoShader.json(this.name, this.jsonAsset) : source = null;
+  const DemoShader.source(this.name, this.source)
+    : jsonAsset = null,
+      media = const <String>[];
+  const DemoShader.json(
+    this.name,
+    this.jsonAsset, {
+    this.media = const <String>[],
+  }) : source = null;
 
   final String name;
   final String? source;
   final String? jsonAsset;
+
+  /// Assets the shader's channels reference, unpacked beside the JSON so the
+  /// engine's media directory can resolve them.
+  final List<String> media;
 
   bool get isMultipass => jsonAsset != null;
 }
@@ -42,6 +52,14 @@ const List<DemoShader> demoShaders = <DemoShader>[
   // Buffer A samples its own previous frame to build a decaying trail, and the
   // Image pass reads Buffer A — the case a single-pass renderer cannot express.
   DemoShader.json('Trail (multi-pass)', 'assets/feedback_trail.json'),
+  // Samples a texture channel. Its media lives beside the JSON and is unpacked
+  // with it, because the engine resolves a Shadertoy src ("/media/a/<x>.png")
+  // against a media directory on disk, not against the asset bundle.
+  DemoShader.json(
+    'Textured',
+    'assets/textured.json',
+    media: <String>['assets/checker.png'],
+  ),
 ];
 
 /// Layered sine waves — the cheapest thing that still looks alive, so it is a
