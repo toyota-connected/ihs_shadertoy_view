@@ -172,9 +172,27 @@ not this repository's to close:
   dead code until the host grows that path. It was previously described as
   implemented-but-untested, which pointed at the wrong half: it is not a drill
   waiting to be run.
-- **`accept_gesture` / `reject_gesture` never fire.** The registry currently
-  passes null for both (`kListener` in `platform_view_host.cc`), so a drag is
-  reset by the cancel touch action instead.
+- **`accept_gesture` / `reject_gesture` are an iOS concept the ABI inherited.**
+  Nothing on Linux sends them. Flutter emits `acceptGesture`/`rejectGesture` on
+  the `flutter/platform_views` channel from exactly one place in the framework
+  — `DarwinPlatformViewController` in `services/platform_views.dart`, which is
+  the `UiKitView` controller. Their documented behavior gives the inheritance
+  away: releasing touches buffered "on the embedded UIView".
+
+  This plugin builds its view from `PlatformViewLink` and
+  `PlatformViewSurface`, whose render object settles the gesture arena itself.
+  When its recognizer wins it flushes the cached pointer events into
+  `dispatchPointerEvent`; when it loses it drops them and stops tracking the
+  pointer. No platform message is sent either way, so a plugin sees touches but
+  never an arbitration result.
+
+  The host does leave both entries null (`kListener` in
+  `platform_view_host.cc`), because the older `platform_view_listener` struct
+  hands those two callbacks a bare id with no context to recover the view from.
+  That is worth tidying, but it is not what makes the callbacks silent: filling
+  them in would add a callback that still never fires. An earlier version of
+  this note said a drag is "reset by the cancel touch action" instead — that
+  was inferred rather than measured, and is not something to rely on.
 
 
 ## Requirements
