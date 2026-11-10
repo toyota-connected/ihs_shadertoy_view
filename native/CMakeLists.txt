@@ -36,7 +36,8 @@ endif()
 # searched as given. Pre-setting -DIHS_SHARED_LIB=<path> also works and skips
 # the search entirely.
 find_library(IHS_SHARED_LIB ihs_shared
-        PATHS ${STV_IHS_BUILD_DIR}/shared ${STV_IHS_BUILD_DIR}
+        PATHS ${STV_IHS_BUILD_DIR}/shared ${STV_IHS_BUILD_DIR}/shell/lib
+              ${STV_IHS_BUILD_DIR}
         NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 if(NOT IHS_SHARED_LIB)
     message(FATAL_ERROR

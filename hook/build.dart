@@ -37,13 +37,18 @@ const List<String> _ihsRelativeCandidates = <String>[
 ];
 
 /// Build directories to try inside a checkout, most specific first. Each must
-/// contain shared/libihs_shared.so for the link to succeed.
+/// hold libihs_shared.so in one of [_ihsLibraryDirs] for the link to succeed.
 const List<String> _ihsBuildCandidates = <String>[
   'build-pv',
   'build',
   'build-drm',
   'out',
 ];
+
+/// Where libihs_shared can sit inside a build directory. ivi-homescreen 3.0
+/// emits it under shell/lib; shared/ is where earlier trees put it, and where
+/// a hand-made link to it usually lives.
+const List<String> _ihsLibraryDirs = <String>['shared', 'shell/lib'];
 
 /// A resolved ivi-homescreen checkout: source tree plus the build directory
 /// holding libihs_shared.
@@ -159,12 +164,23 @@ int? _elfMachine(String path) {
 bool _hasIhsHeaders(String dir) =>
     File('$dir/shared/include/ihs/platform_view.h').existsSync();
 
-bool _hasIhsLibrary(String buildDir) =>
-    Directory('$buildDir/shared').existsSync() &&
-    Directory('$buildDir/shared')
-        .listSync()
-        .whereType<File>()
-        .any((f) => f.uri.pathSegments.last.startsWith('libihs_shared.so'));
+/// The libihs_shared in [buildDir], searching [_ihsLibraryDirs] in order, or
+/// null when none of them holds one.
+File? _findIhsLibrary(String buildDir) {
+  for (final rel in _ihsLibraryDirs) {
+    final dir = Directory('$buildDir/$rel');
+    if (!dir.existsSync()) {
+      continue;
+    }
+    for (final entity in dir.listSync()) {
+      if (entity is File &&
+          entity.uri.pathSegments.last.startsWith('libihs_shared.so')) {
+        return entity;
+      }
+    }
+  }
+  return null;
+}
 
 /// Find a usable ivi-homescreen checkout, or null.
 ///
@@ -213,18 +229,13 @@ _Ihs? _findIhs(String packageRoot, String archName) {
     }
     for (final rel in _ihsBuildCandidates) {
       final buildDir = '$source/$rel';
-      if (!_hasIhsLibrary(buildDir)) {
+      final lib = _findIhsLibrary(buildDir);
+      if (lib == null) {
         continue;
       }
       // Reject a libihs_shared built for a different architecture. Without this
       // the link fails with "file in wrong format", which does not say which
       // side is wrong or where the offending library came from.
-      final lib = Directory('$buildDir/shared')
-          .listSync()
-          .whereType<File>()
-          .firstWhere(
-            (f) => f.uri.pathSegments.last.startsWith('libihs_shared.so'),
-          );
       final machine = _elfMachine(lib.path);
       if (wanted != null && machine != null && machine != wanted) {
         wrongArch.add('${lib.path} (e_machine 0x${machine.toRadixString(16)})');
@@ -308,7 +319,8 @@ void main(List<String> args) async {
         'Looked for ${_ihsRelativeCandidates.join(", ")} under this package '
         'and its ancestors, each containing shared/include/ihs/'
         'platform_view.h and one of '
-        '${_ihsBuildCandidates.join("/")}/shared/libihs_shared.so.\n'
+        '${_ihsBuildCandidates.join("/")} holding libihs_shared.so in '
+        '${_ihsLibraryDirs.join(" or ")}.\n'
         'Build ivi-homescreen, or write its path into '
         '$pkgRoot.stv_ihs_dir_${target.name} (or .stv_ihs_dir). '
         'Note that STV_IHS_DIR in your shell will NOT reach this hook — the '
