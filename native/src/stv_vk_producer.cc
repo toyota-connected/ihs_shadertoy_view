@@ -30,6 +30,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -165,7 +166,6 @@ struct ProducerApi {
   PFN_vkDestroySemaphore DestroySemaphore = nullptr;
   PFN_vkGetSemaphoreFdKHR GetSemaphoreFdKHR = nullptr;
   PFN_vkQueueSubmit QueueSubmit = nullptr;
-  PFN_vkDeviceWaitIdle DeviceWaitIdle = nullptr;
   PFN_vkCmdPipelineBarrier CmdPipelineBarrier = nullptr;
   PFN_vkCmdCopyImage CmdCopyImage = nullptr;
   PFN_vkCreateImage CreateImage = nullptr;
@@ -215,7 +215,6 @@ bool ProducerApi::Load(PFN_vkGetInstanceProcAddr gipa,
   Resolve(DestroySemaphore, device_proc(device, "vkDestroySemaphore"));
   Resolve(GetSemaphoreFdKHR, device_proc(device, "vkGetSemaphoreFdKHR"));
   Resolve(QueueSubmit, device_proc(device, "vkQueueSubmit"));
-  Resolve(DeviceWaitIdle, device_proc(device, "vkDeviceWaitIdle"));
   Resolve(CmdPipelineBarrier, device_proc(device, "vkCmdPipelineBarrier"));
   Resolve(CmdCopyImage, device_proc(device, "vkCmdCopyImage"));
   Resolve(CreateImage, device_proc(device, "vkCreateImage"));
@@ -311,6 +310,12 @@ struct StvVkProducer::Impl {
   };
   std::array<Slot, kRingSize> slots{};
   int next_slot{0};
+  // ihs_pv buffer_id of slot 0 in the current ring, and of the next ring.
+  // Every ring takes a fresh range: the registry's import cache is keyed on
+  // the id alone, so a rebuilt ring reusing ids would be sampled through the
+  // previous ring's stale imports. Never reset, so ids stay unique per view.
+  uint32_t id_base{0};
+  uint32_t next_id_base{0};
   VkCommandPool command_pool{VK_NULL_HANDLE};
 
   std::shared_ptr<SharedState> shared;
@@ -346,6 +351,7 @@ struct StvVkProducer::Impl {
                                     uint32_t* out) const;
   [[nodiscard]] bool CreateRenderTarget();
   [[nodiscard]] bool EnsureRing();
+  void RetireRing() const;
   void DestroyRing();
   void ApplyProgram(const shadertoy::ShaderProgram& program, int32_t io_result);
   /// Give the renderer the shared capture device, or take it away, according
@@ -431,10 +437,13 @@ bool StvVkProducer::Impl::EnsureRing() {
     return true;
   }
   ring_dirty = false;
+  RetireRing();
   DestroyRing();
   if (width == 0 || height == 0) {
     return false;
   }
+  id_base = next_id_base;
+  next_id_base += static_cast<uint32_t>(kRingSize);
 
   if (!CreateRenderTarget()) {
     return false;
@@ -504,12 +513,41 @@ bool StvVkProducer::Impl::EnsureRing() {
   return true;
 }
 
+void StvVkProducer::Impl::RetireRing() const {
+  // Tell the registry the current ring's buffers are finished with so it drops
+  // their imports rather than caching them for the life of the view. The next
+  // ring takes fresh ids, so this bounds the cache rather than being needed for
+  // correctness -- which is also why a host without ihs_pv_retire_buffer (a
+  // weak import) needs nothing in its place. Retiring an id the registry never
+  // saw is a no-op.
+  if (slots[0].image.image == VK_NULL_HANDLE ||
+      ihs_pv_retire_buffer == nullptr) {
+    return;
+  }
+  for (uint32_t slot = 0; slot < static_cast<uint32_t>(kRingSize); ++slot) {
+    static_cast<void>(ihs_pv_retire_buffer(view, id_base + slot));
+  }
+}
+
 void StvVkProducer::Impl::DestroyRing() {
   if (device == VK_NULL_HANDLE) {
     return;
   }
-  if (api.DeviceWaitIdle != nullptr) {
-    api.DeviceWaitIdle(device);
+  // Wait for this producer's own submits, not the device. The device and its
+  // queue are the shell's: vkDeviceWaitIdle needs every queue of the device
+  // externally synchronized, the interposed loader cannot wrap it, and the
+  // ihs_pv contract says a plugin on the shell's device never calls it. Every
+  // command buffer this producer records -- the shader passes, the copy and
+  // the ownership release -- rides a slot submit that signals the slot's
+  // fence, and the renderer's own setup and texture uploads are waited on
+  // when they are made, so these fences cover all GPU work that can still
+  // reference what is destroyed below. Unbounded, as vkDeviceWaitIdle was:
+  // freeing memory a submit still uses is not recoverable.
+  for (Slot& slot : slots) {
+    if (slot.submitted && slot.fence != VK_NULL_HANDLE) {
+      api.WaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+      slot.submitted = false;
+    }
   }
   for (Slot& slot : slots) {
     CloseFd(slot.release_fence_fd);
@@ -756,7 +794,7 @@ void StvVkProducer::Impl::RenderFrame() {
   ihs_frame.plane_offset[0] = slot.image.offset;
   ihs_frame.plane_stride[0] = slot.image.stride;
   ihs_frame.hdr = nullptr;
-  ihs_frame.buffer_id = static_cast<uint32_t>(next_slot);
+  ihs_frame.buffer_id = id_base + static_cast<uint32_t>(next_slot);
 
   if (ihs_frame.plane_fd[0] < 0) {
     std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n", kTag,
@@ -769,8 +807,9 @@ void StvVkProducer::Impl::RenderFrame() {
   const int result =
       ihs_pv_submit(view, &ihs_frame, acquire_fence, &release_fence);
   if (result != IHS_PV_OK) {
-    static_cast<void>(close(ihs_frame.plane_fd[0]));
-    CloseFd(acquire_fence);
+    // ihs_pv_submit consumed plane_fd and the acquire fence even though it
+    // failed; closing them here would be a double close. See the matching
+    // note in stv_gl_engine.cc.
     if (!submit_error_logged) {
       submit_error_logged = true;
       std::fprintf(stderr,

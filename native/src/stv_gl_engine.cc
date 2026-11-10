@@ -334,6 +334,18 @@ namespace {
 // the buffer size, and the previous buffers may still be held by the
 // compositor, so the ring waits on their release fences as it tears down.
 bool RebuildRing(ViewState& state, EGLDisplay display, gbm_device* host_gbm) {
+  // Tell the registry the old buffers are finished with, so it drops their
+  // imports instead of caching them for the life of the view. The new ring
+  // takes fresh ids, so this is about bounding the cache, not correctness --
+  // which is also why a host without ihs_pv_retire_buffer (a weak import)
+  // needs nothing in its place. Retiring an id the registry never saw is a
+  // no-op, so whether a slot was ever submitted does not matter.
+  if (state.ring.ok() && ihs_pv_retire_buffer != nullptr) {
+    for (int slot = 0; slot < DmabufRing::kRingSize; ++slot) {
+      static_cast<void>(
+          ihs_pv_retire_buffer(state.view, state.ring.BufferId(slot)));
+    }
+  }
   state.ring.Destroy();
   if (state.width == 0 || state.height == 0) {
     return false;
@@ -532,12 +544,12 @@ void StvGlEngine::Impl::RenderView(ViewState& state) const {
   const int result =
       ihs_pv_submit(state.view, &frame, acquire_fence, &release_fence);
   if (result != IHS_PV_OK) {
-    // The registry takes the fds only on success, so reclaim them here. Log
-    // once per view rather than once per frame.
-    static_cast<void>(close(frame.plane_fd[0]));
-    if (acquire_fence >= 0) {
-      static_cast<void>(close(acquire_fence));
-    }
+    // Do NOT close plane_fd or the acquire fence here. ihs_pv_submit consumes
+    // both whatever it returns (since ivi-homescreen d7b86860), so
+    // closing them again is a double close -- which surfaces several submits
+    // later as some unrelated fd that reused the number being closed. The
+    // only exception is a frame rejected as malformed on struct_size, which
+    // this one is not. Log once per view rather than once per frame.
     if (!state.submit_error_logged) {
       state.submit_error_logged = true;
       std::fprintf(stderr,

@@ -358,10 +358,44 @@ int ShadertoyFactory(const IhsPvCreateInfo* info,
   return IHS_PV_OK;
 }
 
+void RegisterFactory(void* /*user_data*/) {
+  const int result =
+      ihs_pv_register_factory(kViewType, ShadertoyFactory, nullptr);
+  if (result != IHS_PV_OK) {
+    std::fprintf(stderr,
+                 "%s ihs_pv_register_factory failed (%d); no shadertoy view "
+                 "can be created\n",
+                 kTag, result);
+  }
+}
+
 }  // namespace
 }  // namespace plugin_shadertoy_view
 
+// Dart calls this on its UI thread, but ihs_pv_register_factory is
+// platform-thread only. Post it there. Ordering is safe: the task lands on the
+// platform runner's queue now, ahead of the flutter/platform_views "create"
+// that Dart can only send after this returns, and that queue is FIFO.
+//
+// Both helpers are weak imports. A host that predates them gets the direct
+// call from the calling thread, which is what earlier versions of this plugin
+// always did.
 extern "C" STV_EXPORT void stv_register_ihs_pv(void) {
-  ihs_pv_register_factory(plugin_shadertoy_view::kViewType,
-                          plugin_shadertoy_view::ShadertoyFactory, nullptr);
+  using plugin_shadertoy_view::RegisterFactory;
+  if (ihs_pv_is_platform_thread != nullptr &&
+      ihs_pv_is_platform_thread() != 0) {
+    RegisterFactory(nullptr);
+    return;
+  }
+  if (ihs_pv_post_platform_task != nullptr) {
+    const int result = ihs_pv_post_platform_task(RegisterFactory, nullptr);
+    if (result == IHS_PV_OK) {
+      return;
+    }
+    std::fprintf(stderr,
+                 "%s could not post registration to the platform thread (%d); "
+                 "registering from the calling thread\n",
+                 plugin_shadertoy_view::kTag, result);
+  }
+  RegisterFactory(nullptr);
 }

@@ -409,6 +409,8 @@ bool DmabufRing::Init(EGLDisplay display,
     }
   }
   next_slot_ = 0;
+  id_base_ = next_id_base_;
+  next_id_base_ += static_cast<uint32_t>(kRingSize);
   initialized_ = true;
   return true;
 }
@@ -493,8 +495,9 @@ ExportedBuffer DmabufRing::Describe(int slot) const {
   out.stride = source.stride;
   out.fd = source.dmabuf_fd;
   // Stable per slot for the ring's lifetime, so the registry imports each
-  // buffer once and reuses the import on every later submit.
-  out.buffer_id = static_cast<uint32_t>(slot);
+  // buffer once and reuses the import on every later submit; fresh for every
+  // ring, so a rebuild is never sampled through the old ring's imports.
+  out.buffer_id = BufferId(slot);
   return out;
 }
 

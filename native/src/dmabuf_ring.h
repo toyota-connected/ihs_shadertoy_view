@@ -116,6 +116,16 @@ class DmabufRing {
   // buffer is ready either way.
   [[nodiscard]] int ExportAcquireFence();
 
+  // The ihs_pv buffer_id of @slot in the current ring. Each Init() takes a
+  // fresh range, so a rebuilt ring never reuses an id the registry has
+  // already imported for the previous ring's buffers -- its import cache is
+  // keyed on the id alone, and a reused id would be sampled through the
+  // stale import. The caller retires the old range (ihs_pv_retire_buffer)
+  // before rebuilding.
+  [[nodiscard]] uint32_t BufferId(int slot) const {
+    return id_base_ + static_cast<uint32_t>(slot);
+  }
+
   [[nodiscard]] bool ok() const { return initialized_; }
   [[nodiscard]] uint32_t width() const { return width_; }
   [[nodiscard]] uint32_t height() const { return height_; }
@@ -164,6 +174,10 @@ class DmabufRing {
 
   std::array<Slot, kRingSize> slots_{};
   int next_slot_{0};
+  // First buffer_id of the current ring, and of the next one Init() builds.
+  // Not reset by Destroy(): the ids must stay unique for the view's life.
+  uint32_t id_base_{0};
+  uint32_t next_id_base_{0};
   uint32_t width_{0};
   uint32_t height_{0};
   uint32_t fourcc_{0};
