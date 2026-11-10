@@ -12,13 +12,17 @@ by Dart through native assets.
 
 ## Status
 
+Targets ivi-homescreen [`v3.0.0`][ihs-3.0] (shared ABI 1.23).
+
 | Backend | State |
 |---|---|
-| `wayland-egl` | implemented; **verified running** — four views, zero copies (x86_64) |
-| `drm-kms-egl` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) |
-| `drm-kms-vulkan` | implemented; **verified running** on a Raspberry Pi 5 (aarch64, v3d) — see the host requirement below |
-| `wayland-vulkan` | implemented; **verified running** — four views (x86_64, RADV) |
+| `wayland-egl` | implemented; **verified running** on 3.0 — four views, zero copies (x86_64, radeonsi) |
+| `drm-kms-egl` | implemented; **verified running** on 3.0 — Raspberry Pi 5 (aarch64, v3d) |
+| `drm-kms-vulkan` | implemented; **verified running** on 3.0 — Raspberry Pi 5 (aarch64, v3d) |
+| `wayland-vulkan` | implemented; **verified running** on 3.0 — four views (x86_64, RADV) |
 | `software` | not supported; there is no CPU floor yet |
+
+[ihs-3.0]: https://github.com/toyota-connected/ivi-homescreen/releases/tag/v3.0.0
 
 The Vulkan producer is chosen by probing the active backend (`ihs_pv_vulkan_context`
 before `ihs_pv_egl_context`), so it is no more per-display-path than the EGL one
@@ -27,17 +31,27 @@ scans a dma-buf out through KMS, while `wayland-vulkan` fell back to a WSI
 swapchain here (`dma-buf present disabled (modifiers=5)`) — so they are listed as
 separately verified rather than inferred from each other.
 
-`drm-kms-vulkan` needs a host new enough to composite platform views at all.
-Before ivi-homescreen `b05d682b` that backend took the first Flutter backing
-store and discarded every platform-view layer, so views negotiated, allocated,
-and submitted with no error and simply never appeared — on an older host this
-plugin looks like it is doing nothing.
+**Run it against 3.0.** The plugin follows the 3.0 contract: `ihs_pv_submit`
+consumes the frame's fds on every return, a plugin on the shell's Vulkan device
+never calls `vkDeviceWaitIdle`, factory registration runs on the platform
+thread, and a rebuilt ring takes fresh buffer ids and retires the old ones. The
+3.0-only entry points it uses (`ihs_pv_post_platform_task`,
+`ihs_pv_is_platform_thread`, `ihs_pv_retire_buffer`) are weak imports, so the
+library still loads on an older host. But older hosts are not tested, and
+early DRM Vulkan hosts did not composite platform views at all: views
+negotiated, allocated, and submitted with no error and never appeared.
 
-`d01a5a96` is the version to actually run against: between the two, the host
-learned to composite on the CPU-fence path as well, to advertise the dma-buf
-formats a grant chooses from, and to wait the producer's acquire fence instead
-of discarding it. Older hosts in that range render, but with the caveats noted
-further down.
+Platform views need a host built with **`BUILD_COMPOSITOR=ON`**. Every run
+above used it. The `rpi5-*` emb targets set it for the DRM backends, but the
+default is off, so a hand-configured Wayland build has to ask for it.
+
+**3.0 grants a real modifier**, where older hosts left the choice to the
+producer. On AMD under `wayland-egl` that is a DCC modifier, which keeps
+compression metadata in a second memory plane even for XRGB8888. The ring
+imports and submits every plane the allocator lays out, and the Vulkan exporter
+does the same. The 3.0 Vulkan backends only ever grant single-plane modifiers
+(Broadcom UIF on the Pi, a non-DCC AMD tiling on RADV), so the multi-plane
+Vulkan submit is in place but not reached against 3.0.
 
 The EGL path covers both Wayland and DRM/KMS through one producer: the ABI
 abstracts the display path, so the plugin only cares whether
@@ -75,24 +89,29 @@ that: off means silence regardless of what the shader asks for.
 Keyboard is all-zero on both, which is what Shadertoy's own stub is, so a
 shader reading it sees no keys held rather than nothing at all.
 
-Verified on four backends:
+Verified against ivi-homescreen 3.0.0 on four backends, with the example on
+Flutter 3.47.9:
 
-- **`wayland-egl`**, x86_64 under Mutter — four views, 15 s.
-- **`drm-kms-egl`**, Raspberry Pi 5 (aarch64, v3d, DSI 800x1280) — four views,
-  30 s, driving KMS directly with no compositor. This path borrows the shell's
-  `gbm_device` rather than opening a render node, and the log confirms the
-  fallback never fired.
-- **`drm-kms-vulkan`**, Raspberry Pi 5 (aarch64, v3d, HDMI 1280x1440) — four
-  views rendering concurrently, with the Flutter UI drawn over them: dropdowns
-  open and respond, and the composite is flicker-free. Descriptors held flat
-  across the run and Vulkan validation stayed silent.
-- **`wayland-vulkan`**, x86_64 under Mutter (RADV) — four views rendering, menus
-  working. This one presents through a WSI swapchain rather than a scanned-out
-  dma-buf, so it exercises a different present path from the DRM Vulkan run
-  above. Descriptors stayed bounded and validation was silent.
+- **`wayland-egl`**, x86_64 under Mutter (AMD, radeonsi) — four views on the
+  two-plane DCC modifier, explicit sync. Clean exit over repeated runs.
+- **`wayland-vulkan`**, x86_64 under Mutter (RADV) — four views with
+  `VK_LAYER_KHRONOS_validation` active and no validation messages. Clean exit
+  over repeated runs. This backend presents through a WSI swapchain
+  (`dma-buf present disabled (modifiers=5)`), so it exercises a different
+  present path from the DRM Vulkan run below.
+- **`drm-kms-egl`**, Raspberry Pi 5 (aarch64, v3d, HDMI) on Debian 13 — four
+  views, explicit sync, driving KMS directly with no compositor. Clean exit on
+  two runs.
+- **`drm-kms-vulkan`**, Raspberry Pi 5 (aarch64, v3d, HDMI) on Debian 13 — four
+  views on Broadcom UIF with the validation layer confirmed loaded and no
+  validation messages. Clean exit on two runs.
 
-Every run: each view built its ring, rendered, and submitted continuously with
-zero submit failures, ring failures, or release-fence timeouts.
+On both Wayland backends, repeated window resizes rebuild every ring. Each
+rebuild retires the old ring's three buffer ids, and the ids advance 0–2, 3–5,
+6–8 per view. Every run: each view built its ring, rendered, and submitted with
+no submit failures while running. A submit that races shutdown can still fail
+once with `-4` (`IHS_PV_ERR_NO_REGISTRY`), because the host removes the registry
+before the producer stops. The view logs it once and the process still exits 0.
 
 ## The Vulkan path needs a GLSL compiler on the target
 
@@ -123,55 +142,46 @@ So for any image built this way it is a real deployment requirement, not a
 dev-only convenience. Putting glslang in the target sysroot removes it: the
 build then links the compiler and the device needs nothing.
 
-Two things earlier runs surfaced, both since fixed upstream:
+Two things older hosts got wrong; 3.0 carries the fixes for both:
 
-- **The grant used to name no format.** With an empty format list in the
+- **The grant named no format.** With an empty format list in the
   requirement — documented as "any the backend offers" — `ihs_pv_negotiate`
   returned `IHS_PV_OK` with `grant.format.fourcc` left at 0, because the host
   advertised no formats for the negotiation to choose from. gbm allocates
   against a zero fourcc but `eglCreateImageKHR` then rejects the import with
   `EGL_BAD_MATCH`, so the failure surfaced late and read like a driver fault.
-  Fixed in ivi-homescreen `5d6aacad`; the plugin keeps its XRGB8888 substitution
-  (ARGB8888 when `needsAlpha`) as a fallback for older hosts, and says when it
-  fires.
-- **Acquire fences were being dropped.** The grant *is* explicit — the producer
-  hands a `sync_file` to `ihs_pv_submit` on every frame — but the DRM Vulkan
+  The plugin keeps its XRGB8888 substitution (ARGB8888 when `needsAlpha`) as a
+  fallback for older hosts, and says when it fires.
+- **Acquire fences were dropped.** The producer hands a `sync_file` to
+  `ihs_pv_submit` on every frame of an explicit grant, but the DRM Vulkan
   backend never took it, so the compositor sampled buffers the producer could
-  still be writing. Fixed in ivi-homescreen `d01a5a96`.
+  still be writing.
 
-  This one is worth spelling out because the plugin's own log misleads: the
-  `implicit sync` in a view's first-frame line reports the **release** fence
-  coming back -1, not the grant's sync mode. Release fences are still not
-  returned, so pacing falls to `targetFps` rather than to compositor
-  backpressure.
+The `explicit` / `implicit sync` in a view's first-frame line reports whether
+the **release** fence came back from `ihs_pv_submit`, not the grant's sync mode.
+On 3.0 both EGL backends return one, so the ring paces on compositor
+backpressure. Both Vulkan backends report `implicit` (no release fence), and
+the Vulkan producer paces on its own slot fences and `targetFps`.
 
-Known gaps. Most are deliberate at this stage; the renegotiation one is
-not this repository's to close:
+Known gaps:
 
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
   Shadertoy frame is not a useful fallback.
-- **Renegotiation is unreachable rather than untested.** This plugin handles
+- **Renegotiation is reachable but not yet exercised.** This plugin handles
   `IhsPvCallbacks::renegotiate` by re-running `ihs_pv_negotiate` and rebuilding
-  the ring at the new format. The host never fires it: the registry stores the
-  callbacks table but has no call site for `renegotiate` on any backend, leased
-  DRM included — a revoked lease is handled at process level by
-  `lease_on_revoke` (exit or gate), not by renegotiating views.
+  the ring at the new format. Before 3.0 the host never fired it. In 3.0 it
+  does: when a view's output appears, is lost, moves, or changes mode, the shell
+  renegotiates every platform view on it. A producer can also ask with
+  `ihs_pv_request_renegotiate`. None of the runs above changed outputs, so the
+  rebuild-on-renegotiate path has not been run yet. The plugin also does not
+  call `ihs_pv_request_renegotiate` itself: a view whose submits keep failing
+  logs once and keeps retrying the same grant every frame, rather than asking
+  for a new one.
 
-  Of the two triggers the ABI names, one is delivered by a different route and
-  the other not at all. **Plane pressure** is reported through the accessor
-  rather than the callback: a view that loses its plane reads
-  `ihs_pv_grant_drm_plane_id()` as 0, which a direct-scanout producer polls to
-  see that its zero-GPU path is not being honored. **An output or mode change**
-  has no path — `DrmOutputProvider::SupportsHotplug()` returns false because
-  the udev monitor that would diff the connector set is not wired, and nothing
-  connects the output layer to the platform-view registry.
-
-  So unplugging a display produces nothing to observe, and this handler stays
-  dead code until the host grows that path. It was previously described as
-  implemented-but-untested, which pointed at the wrong half: it is not a drill
-  waiting to be run.
+  **Plane pressure** is reported through the accessor rather than the callback:
+  a view that loses its plane reads `ihs_pv_grant_drm_plane_id()` as 0.
 - **`accept_gesture` / `reject_gesture` are an iOS concept the ABI inherited.**
   Nothing on Linux sends them. Flutter emits `acceptGesture`/`rejectGesture` on
   the `flutter/platform_views` channel from exactly one place in the framework
@@ -186,21 +196,24 @@ not this repository's to close:
   pointer. No platform message is sent either way, so a plugin sees touches but
   never an arbitration result.
 
-  The host does leave both entries null (`kListener` in
-  `platform_view_host.cc`), because the older `platform_view_listener` struct
-  hands those two callbacks a bare id with no context to recover the view from.
-  That is worth tidying, but it is not what makes the callbacks silent: filling
-  them in would add a callback that still never fires. An earlier version of
-  this note said a drag is "reset by the cancel touch action" instead — that
-  was inferred rather than measured, and is not something to rely on.
+  Before 3.0 the host also left both entries null in `kListener`
+  (`platform_view_host.cc`). 3.0 forwards them, so the host is no longer part
+  of the reason. They stay silent because nothing on the Flutter side sends
+  them. This plugin still wires `reject_gesture` to cancel the drag, in case a
+  future framework sends it. An earlier version of this note said a drag is
+  "reset by the cancel touch action" instead — that was inferred rather than
+  measured, and is not something to rely on.
 
 
 ## Requirements
 
-- An **ivi-homescreen checkout with `libihs_shared` built**. This is the only
-  external dependency the build hook cannot fetch itself.
-- `egl`, `glesv2`, `gbm`, `libdrm` development packages.
+- An **ivi-homescreen 3.0 checkout with `libihs_shared` built**, configured
+  with `BUILD_COMPOSITOR=ON`. This is the only external dependency the build
+  hook cannot fetch itself.
+- `egl`, `glesv2`, `gbm`, `libdrm` development packages. `libpipewire-0.3` (or
+  ALSA) is optional and enables audio capture.
 - CMake ≥ 3.22 and a C++20 compiler.
+- Flutter 3.47.9 stable is what the lock files resolve against.
 
 shadertoy-cxx is fetched and pinned by CMake; nothing to stage.
 
@@ -221,8 +234,10 @@ back. Resolution order:
    workspace layout, so dropping the package at `<workspace>/app/shadertoy_view`
    needs no configuration at all.
 
-Whichever matches must also carry a built `libihs_shared.so` under one of
-`build-pv/`, `build/`, `build-drm/`, or `out/`.
+Whichever matches must also carry a built `libihs_shared.so` in
+`<build>/shell/lib/` (where an ivi-homescreen 3.0 build puts it) or
+`<build>/shared/`, where `<build>` is one of `build-pv/`, `build/`,
+`build-drm/`, or `out/`.
 
 ### Cross-compiling
 
