@@ -522,18 +522,26 @@ void StvGlEngine::Impl::RenderView(ViewState& state) const {
   frame.color_range = IHS_COLOR_RANGE_DEFAULT;
   frame.width = buffer.width;
   frame.height = buffer.height;
-  frame.plane_count = 1;
-  // The registry CONSUMES the fd it is handed, so every submit gets its own
-  // dup; the ring keeps the original for the slot's lifetime.
-  frame.plane_fd[0] = fcntl(buffer.fd, F_DUPFD_CLOEXEC, 0);
-  frame.plane_offset[0] = buffer.offset;
-  frame.plane_stride[0] = buffer.stride;
   frame.hdr = nullptr;  // Shadertoy output is SDR sRGB
   frame.buffer_id = buffer.buffer_id;
-
-  if (frame.plane_fd[0] < 0) {
+  // Every plane the ring allocated -- a DCC modifier has a metadata plane
+  // beside the color one. All of them live in the one dma-buf, but the
+  // registry CONSUMES each plane's fd separately, so each gets its own dup;
+  // the ring keeps the original for the slot's lifetime.
+  frame.plane_count = buffer.plane_count;
+  for (uint32_t i = 0; i < buffer.plane_count; ++i) {
+    frame.plane_fd[i] = fcntl(buffer.fd, F_DUPFD_CLOEXEC, 0);
+    frame.plane_offset[i] = buffer.offsets.at(i);
+    frame.plane_stride[i] = buffer.strides.at(i);
+    if (frame.plane_fd[i] >= 0) {
+      continue;
+    }
+    // Not handed over yet, so these are still ours to close.
     std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n", kTag,
                  state.id, ErrnoText(errno).c_str());
+    for (uint32_t j = 0; j < i; ++j) {
+      static_cast<void>(close(frame.plane_fd[j]));
+    }
     if (acquire_fence >= 0) {
       static_cast<void>(close(acquire_fence));
     }

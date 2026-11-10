@@ -243,6 +243,28 @@ struct SharedState {
   std::string last_error;
 };
 
+// Describe every memory plane of @image in @frame, each with its own dup of
+// the image's dma-buf: the planes share it, but the registry consumes each
+// plane's fd. On failure nothing has been handed over, so the dups made so far
+// are closed here and false is returned.
+bool FillPlanes(const StvExportImage& image, int32_t view_id, IhsFrame* frame) {
+  frame->plane_count = image.plane_count;
+  for (uint32_t i = 0; i < image.plane_count; ++i) {
+    frame->plane_fd[i] = fcntl(image.dmabuf_fd, F_DUPFD_CLOEXEC, 0);
+    frame->plane_offset[i] = image.offsets.at(i);
+    frame->plane_stride[i] = image.strides.at(i);
+    if (frame->plane_fd[i] < 0) {
+      std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n",
+                   kTag, view_id, ErrnoText(errno).c_str());
+      for (uint32_t j = 0; j < i; ++j) {
+        CloseFd(frame->plane_fd[j]);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -788,17 +810,12 @@ void StvVkProducer::Impl::RenderFrame() {
   ihs_frame.color_range = IHS_COLOR_RANGE_DEFAULT;
   ihs_frame.width = slot.image.width;
   ihs_frame.height = slot.image.height;
-  ihs_frame.plane_count = 1;
-  // The registry consumes the fd it is handed; the ring keeps the original.
-  ihs_frame.plane_fd[0] = fcntl(slot.image.dmabuf_fd, F_DUPFD_CLOEXEC, 0);
-  ihs_frame.plane_offset[0] = slot.image.offset;
-  ihs_frame.plane_stride[0] = slot.image.stride;
   ihs_frame.hdr = nullptr;
   ihs_frame.buffer_id = id_base + static_cast<uint32_t>(next_slot);
-
-  if (ihs_frame.plane_fd[0] < 0) {
-    std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n", kTag,
-                 id, ErrnoText(errno).c_str());
+  // Every memory plane of the modifier: a compressed one keeps its metadata
+  // in extra planes. They share the one dma-buf, but the registry consumes
+  // each plane's fd, so each gets its own dup; the ring keeps the original.
+  if (!FillPlanes(slot.image, id, &ihs_frame)) {
     CloseFd(acquire_fence);
     return;
   }
@@ -827,10 +844,11 @@ void StvVkProducer::Impl::RenderFrame() {
   if (frame == 1) {
     std::fprintf(stderr,
                  "%s view %d: first frame submitted, %ux%u, %s sync, modifier "
-                 "0x%llx\n",
+                 "0x%llx, %u plane(s)\n",
                  kTag, id, slot.image.width, slot.image.height,
                  release_fence >= 0 ? "explicit" : "implicit",
-                 static_cast<unsigned long long>(slot.image.modifier));
+                 static_cast<unsigned long long>(slot.image.modifier),
+                 slot.image.plane_count);
   }
   if (delta > 0.0) {
     constexpr double kSmoothing = 0.1;

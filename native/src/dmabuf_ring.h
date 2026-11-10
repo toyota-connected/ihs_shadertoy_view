@@ -38,14 +38,23 @@ struct gbm_bo;
 
 namespace plugin_shadertoy_view {
 
+// The most planes one buffer can have: the EGL and ihs_pv limit alike.
+inline constexpr uint32_t kMaxPlanes = 4;
+
 // One ring slot's dma-buf, described for ihs_pv_submit.
+//
+// A tiled modifier can carry more than one plane even for a single-plane
+// fourcc -- AMD's DCC modifiers add a compression-metadata plane to XRGB8888
+// -- and every one of them has to reach both the import and the submit. All
+// planes live in the one dma-buf @fd, at their own offset and stride.
 struct ExportedBuffer {
   uint32_t fourcc{0};
   uint64_t modifier{0};
   uint32_t width{0};
   uint32_t height{0};
-  uint32_t offset{0};
-  uint32_t stride{0};
+  uint32_t plane_count{0};
+  std::array<uint32_t, kMaxPlanes> offsets{};
+  std::array<uint32_t, kMaxPlanes> strides{};
   // The ring owns this fd for the slot's lifetime. The registry CONSUMES the fd
   // it is handed on import, so a caller must dup() before every submit and must
   // never pass this one directly.
@@ -137,8 +146,9 @@ class DmabufRing {
     GLuint texture{0};
     GLuint framebuffer{0};
     int dmabuf_fd{-1};
-    uint32_t offset{0};
-    uint32_t stride{0};
+    uint32_t plane_count{0};
+    std::array<uint32_t, kMaxPlanes> offsets{};
+    std::array<uint32_t, kMaxPlanes> strides{};
     // Fence from the last submit of this slot; waited on and closed before the
     // slot is handed out again.
     int release_fence_fd{-1};
