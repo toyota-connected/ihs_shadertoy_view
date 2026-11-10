@@ -374,6 +374,8 @@ struct StvVkProducer::Impl {
   [[nodiscard]] bool CreateRenderTarget();
   [[nodiscard]] bool EnsureRing();
   void RetireRing() const;
+  /// Block until every submit this producer made has finished on the GPU.
+  void WaitForSubmits();
   void DestroyRing();
   void ApplyProgram(const shadertoy::ShaderProgram& program, int32_t io_result);
   /// Give the renderer the shared capture device, or take it away, according
@@ -551,26 +553,34 @@ void StvVkProducer::Impl::RetireRing() const {
   }
 }
 
+void StvVkProducer::Impl::WaitForSubmits() {
+  // This producer's own submits, not the device. The device and its queue are
+  // the shell's: vkDeviceWaitIdle needs every queue of the device externally
+  // synchronized, the interposed loader cannot wrap it, and the ihs_pv
+  // contract says a plugin on the shell's device never calls it. Every command
+  // buffer this producer records -- the shader passes, the copy and the
+  // ownership release -- rides a slot submit that signals the slot's fence,
+  // and the renderer's own setup and texture uploads are waited on when they
+  // are made, so these fences cover all GPU work that can still reference the
+  // ring or the renderer's program. Unbounded, as vkDeviceWaitIdle was:
+  // freeing what a submit still uses is not recoverable.
+  if (device == VK_NULL_HANDLE) {
+    return;
+  }
+  for (Slot& slot : slots) {
+    if (slot.submitted && slot.fence != VK_NULL_HANDLE) {
+      api.WaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+      api.ResetFences(device, 1, &slot.fence);
+      slot.submitted = false;
+    }
+  }
+}
+
 void StvVkProducer::Impl::DestroyRing() {
   if (device == VK_NULL_HANDLE) {
     return;
   }
-  // Wait for this producer's own submits, not the device. The device and its
-  // queue are the shell's: vkDeviceWaitIdle needs every queue of the device
-  // externally synchronized, the interposed loader cannot wrap it, and the
-  // ihs_pv contract says a plugin on the shell's device never calls it. Every
-  // command buffer this producer records -- the shader passes, the copy and
-  // the ownership release -- rides a slot submit that signals the slot's
-  // fence, and the renderer's own setup and texture uploads are waited on
-  // when they are made, so these fences cover all GPU work that can still
-  // reference what is destroyed below. Unbounded, as vkDeviceWaitIdle was:
-  // freeing memory a submit still uses is not recoverable.
-  for (Slot& slot : slots) {
-    if (slot.submitted && slot.fence != VK_NULL_HANDLE) {
-      api.WaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
-      slot.submitted = false;
-    }
-  }
+  WaitForSubmits();
   for (Slot& slot : slots) {
     CloseFd(slot.release_fence_fd);
     if (slot.fence != VK_NULL_HANDLE) {
@@ -618,6 +628,12 @@ void StvVkProducer::Impl::ApplyProgram(const shadertoy::ShaderProgram& program,
   int32_t result = io_result;
   std::string error;
   if (result == STV_OK) {
+    // SetProgram destroys the old program's pipelines, descriptor pool and
+    // buffers, and leaves it to the caller that no submitted frame still uses
+    // them. A program swapped mid-run -- the example's initial shader replacing
+    // the default, a playlist step -- otherwise frees them under a frame still
+    // on the GPU (VUID-vkDestroyPipeline-pipeline-00765).
+    WaitForSubmits();
     if (renderer && renderer->SetProgram(program)) {
       has_program = true;
       this->program = program;
