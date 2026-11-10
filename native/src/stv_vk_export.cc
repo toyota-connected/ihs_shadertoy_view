@@ -23,6 +23,8 @@
 #include <drm_fourcc.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <vector>
 
@@ -46,6 +48,51 @@ uint32_t PickDeviceLocal(const VkPhysicalDeviceMemoryProperties& props,
     }
   }
   return UINT32_MAX;
+}
+
+// The modifiers to offer vkCreateImage, into @out. With a @requested one (not
+// DRM_FORMAT_MOD_INVALID), only that, and only if the driver lists it for the
+// format with transfer support -- false, with a diagnostic, otherwise.
+bool CandidateModifiers(
+    const std::vector<VkDrmFormatModifierPropertiesEXT>& modifier_props,
+    uint64_t requested,
+    std::vector<uint64_t>* out) {
+  constexpr VkFormatFeatureFlags kNeeded =
+      VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+  if (requested != DRM_FORMAT_MOD_INVALID) {
+    // The grant named one. Offer only that: what the driver would prefer is a
+    // different question from what the compositor can import, and picking for
+    // efficiency here produces a buffer nothing on the other side can read.
+    //
+    // It has to be one the driver lists for this format, with transfer
+    // support, and its plane count may be more than one: the compositor chose
+    // it from what it can import, not from what this image can be.
+    const auto listed = std::ranges::find_if(
+        modifier_props, [requested](const auto& candidate) {
+          return candidate.drmFormatModifier == requested;
+        });
+    if (listed == modifier_props.end() ||
+        (listed->drmFormatModifierTilingFeatures & kNeeded) != kNeeded ||
+        listed->drmFormatModifierPlaneCount > kMaxExportPlanes) {
+      std::fprintf(stderr,
+                   "%s the granted modifier 0x%016llx is not one this device "
+                   "can export with transfer support for this format\n",
+                   kTag, static_cast<unsigned long long>(requested));
+      return false;
+    }
+    out->push_back(requested);
+  } else {
+    out->reserve(modifier_props.size() + 1);
+    for (const auto& candidate : modifier_props) {
+      if (candidate.drmFormatModifierPlaneCount == 1 &&
+          (candidate.drmFormatModifierTilingFeatures & kNeeded) == kNeeded &&
+          candidate.drmFormatModifier != DRM_FORMAT_MOD_LINEAR) {
+        out->push_back(candidate.drmFormatModifier);
+      }
+    }
+    out->push_back(DRM_FORMAT_MOD_LINEAR);
+  }
+  return true;
 }
 
 }  // namespace
@@ -151,24 +198,9 @@ bool StvVkExporter::Create(uint32_t width,
   list.pDrmFormatModifierProperties = modifier_props.data();
   format_properties2_(physical_device_, kExportFormat, &props);
 
-  constexpr VkFormatFeatureFlags kNeeded =
-      VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
   std::vector<uint64_t> modifiers;
-  if (requested_modifier != DRM_FORMAT_MOD_INVALID) {
-    // The grant named one. Offer only that: what the driver would prefer is a
-    // different question from what the compositor can import, and picking for
-    // efficiency here produces a buffer nothing on the other side can read.
-    modifiers.push_back(requested_modifier);
-  } else {
-    modifiers.reserve(modifier_props.size() + 1);
-    for (const auto& candidate : modifier_props) {
-      if (candidate.drmFormatModifierPlaneCount == 1 &&
-          (candidate.drmFormatModifierTilingFeatures & kNeeded) == kNeeded &&
-          candidate.drmFormatModifier != DRM_FORMAT_MOD_LINEAR) {
-        modifiers.push_back(candidate.drmFormatModifier);
-      }
-    }
-    modifiers.push_back(DRM_FORMAT_MOD_LINEAR);
+  if (!CandidateModifiers(modifier_props, requested_modifier, &modifiers)) {
+    return false;
   }
 
   VkImageDrmFormatModifierListCreateInfoEXT modifier_list{};
@@ -265,20 +297,47 @@ bool StvVkExporter::Create(uint32_t width,
     return false;
   }
 
-  // Plane 0's layout. Modifier images address their planes through the
+  // The chosen modifier's plane count, from the same list it was chosen from.
+  // Every candidate offered above came from that list, so it is there.
+  uint32_t plane_count = 0;
+  for (const auto& candidate : modifier_props) {
+    if (candidate.drmFormatModifier == chosen.drmFormatModifier) {
+      plane_count = candidate.drmFormatModifierPlaneCount;
+      break;
+    }
+  }
+  if (plane_count == 0 || plane_count > kMaxExportPlanes) {
+    static_cast<void>(close(fd));
+    free_memory_(device_, memory, nullptr);
+    destroy_image_(device_, image, nullptr);
+    std::fprintf(
+        stderr, "%s modifier 0x%016llx reports %u memory planes\n", kTag,
+        static_cast<unsigned long long>(chosen.drmFormatModifier), plane_count);
+    return false;
+  }
+
+  // Each plane's layout. Modifier images address their planes through the
   // MEMORY_PLANE aspects, not COLOR — asking for COLOR here returns garbage on
   // some drivers and an error on others.
-  VkImageSubresource subresource{};
-  subresource.aspectMask = VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT;
-  VkSubresourceLayout layout{};
-  image_subresource_layout_(device_, image, &subresource, &layout);
+  static constexpr std::array<VkImageAspectFlagBits, kMaxExportPlanes>
+      kPlaneAspects{VK_IMAGE_ASPECT_MEMORY_PLANE_0_BIT_EXT,
+                    VK_IMAGE_ASPECT_MEMORY_PLANE_1_BIT_EXT,
+                    VK_IMAGE_ASPECT_MEMORY_PLANE_2_BIT_EXT,
+                    VK_IMAGE_ASPECT_MEMORY_PLANE_3_BIT_EXT};
+  for (uint32_t i = 0; i < plane_count; ++i) {
+    VkImageSubresource subresource{};
+    subresource.aspectMask = kPlaneAspects.at(i);
+    VkSubresourceLayout layout{};
+    image_subresource_layout_(device_, image, &subresource, &layout);
+    out->offsets.at(i) = static_cast<uint32_t>(layout.offset);
+    out->strides.at(i) = static_cast<uint32_t>(layout.rowPitch);
+  }
 
   out->image = image;
   out->memory = memory;
   out->dmabuf_fd = fd;
   out->modifier = chosen.drmFormatModifier;
-  out->offset = static_cast<uint32_t>(layout.offset);
-  out->stride = static_cast<uint32_t>(layout.rowPitch);
+  out->plane_count = plane_count;
   out->width = width;
   out->height = height;
   return true;

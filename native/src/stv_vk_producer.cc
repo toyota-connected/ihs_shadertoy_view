@@ -30,6 +30,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -165,7 +166,6 @@ struct ProducerApi {
   PFN_vkDestroySemaphore DestroySemaphore = nullptr;
   PFN_vkGetSemaphoreFdKHR GetSemaphoreFdKHR = nullptr;
   PFN_vkQueueSubmit QueueSubmit = nullptr;
-  PFN_vkDeviceWaitIdle DeviceWaitIdle = nullptr;
   PFN_vkCmdPipelineBarrier CmdPipelineBarrier = nullptr;
   PFN_vkCmdCopyImage CmdCopyImage = nullptr;
   PFN_vkCreateImage CreateImage = nullptr;
@@ -215,7 +215,6 @@ bool ProducerApi::Load(PFN_vkGetInstanceProcAddr gipa,
   Resolve(DestroySemaphore, device_proc(device, "vkDestroySemaphore"));
   Resolve(GetSemaphoreFdKHR, device_proc(device, "vkGetSemaphoreFdKHR"));
   Resolve(QueueSubmit, device_proc(device, "vkQueueSubmit"));
-  Resolve(DeviceWaitIdle, device_proc(device, "vkDeviceWaitIdle"));
   Resolve(CmdPipelineBarrier, device_proc(device, "vkCmdPipelineBarrier"));
   Resolve(CmdCopyImage, device_proc(device, "vkCmdCopyImage"));
   Resolve(CreateImage, device_proc(device, "vkCreateImage"));
@@ -243,6 +242,28 @@ struct SharedState {
   StvStats stats{};
   std::string last_error;
 };
+
+// Describe every memory plane of @image in @frame, each with its own dup of
+// the image's dma-buf: the planes share it, but the registry consumes each
+// plane's fd. On failure nothing has been handed over, so the dups made so far
+// are closed here and false is returned.
+bool FillPlanes(const StvExportImage& image, int32_t view_id, IhsFrame* frame) {
+  frame->plane_count = image.plane_count;
+  for (uint32_t i = 0; i < image.plane_count; ++i) {
+    frame->plane_fd[i] = fcntl(image.dmabuf_fd, F_DUPFD_CLOEXEC, 0);
+    frame->plane_offset[i] = image.offsets.at(i);
+    frame->plane_stride[i] = image.strides.at(i);
+    if (frame->plane_fd[i] < 0) {
+      std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n",
+                   kTag, view_id, ErrnoText(errno).c_str());
+      for (uint32_t j = 0; j < i; ++j) {
+        CloseFd(frame->plane_fd[j]);
+      }
+      return false;
+    }
+  }
+  return true;
+}
 
 }  // namespace
 
@@ -311,6 +332,12 @@ struct StvVkProducer::Impl {
   };
   std::array<Slot, kRingSize> slots{};
   int next_slot{0};
+  // ihs_pv buffer_id of slot 0 in the current ring, and of the next ring.
+  // Every ring takes a fresh range: the registry's import cache is keyed on
+  // the id alone, so a rebuilt ring reusing ids would be sampled through the
+  // previous ring's stale imports. Never reset, so ids stay unique per view.
+  uint32_t id_base{0};
+  uint32_t next_id_base{0};
   VkCommandPool command_pool{VK_NULL_HANDLE};
 
   std::shared_ptr<SharedState> shared;
@@ -346,6 +373,9 @@ struct StvVkProducer::Impl {
                                     uint32_t* out) const;
   [[nodiscard]] bool CreateRenderTarget();
   [[nodiscard]] bool EnsureRing();
+  void RetireRing() const;
+  /// Block until every submit this producer made has finished on the GPU.
+  void WaitForSubmits();
   void DestroyRing();
   void ApplyProgram(const shadertoy::ShaderProgram& program, int32_t io_result);
   /// Give the renderer the shared capture device, or take it away, according
@@ -431,10 +461,13 @@ bool StvVkProducer::Impl::EnsureRing() {
     return true;
   }
   ring_dirty = false;
+  RetireRing();
   DestroyRing();
   if (width == 0 || height == 0) {
     return false;
   }
+  id_base = next_id_base;
+  next_id_base += static_cast<uint32_t>(kRingSize);
 
   if (!CreateRenderTarget()) {
     return false;
@@ -504,13 +537,50 @@ bool StvVkProducer::Impl::EnsureRing() {
   return true;
 }
 
+void StvVkProducer::Impl::RetireRing() const {
+  // Tell the registry the current ring's buffers are finished with so it drops
+  // their imports rather than caching them for the life of the view. The next
+  // ring takes fresh ids, so this bounds the cache rather than being needed for
+  // correctness -- which is also why a host without ihs_pv_retire_buffer (a
+  // weak import) needs nothing in its place. Retiring an id the registry never
+  // saw is a no-op.
+  if (slots[0].image.image == VK_NULL_HANDLE ||
+      ihs_pv_retire_buffer == nullptr) {
+    return;
+  }
+  for (uint32_t slot = 0; slot < static_cast<uint32_t>(kRingSize); ++slot) {
+    static_cast<void>(ihs_pv_retire_buffer(view, id_base + slot));
+  }
+}
+
+void StvVkProducer::Impl::WaitForSubmits() {
+  // This producer's own submits, not the device. The device and its queue are
+  // the shell's: vkDeviceWaitIdle needs every queue of the device externally
+  // synchronized, the interposed loader cannot wrap it, and the ihs_pv
+  // contract says a plugin on the shell's device never calls it. Every command
+  // buffer this producer records -- the shader passes, the copy and the
+  // ownership release -- rides a slot submit that signals the slot's fence,
+  // and the renderer's own setup and texture uploads are waited on when they
+  // are made, so these fences cover all GPU work that can still reference the
+  // ring or the renderer's program. Unbounded, as vkDeviceWaitIdle was:
+  // freeing what a submit still uses is not recoverable.
+  if (device == VK_NULL_HANDLE) {
+    return;
+  }
+  for (Slot& slot : slots) {
+    if (slot.submitted && slot.fence != VK_NULL_HANDLE) {
+      api.WaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+      api.ResetFences(device, 1, &slot.fence);
+      slot.submitted = false;
+    }
+  }
+}
+
 void StvVkProducer::Impl::DestroyRing() {
   if (device == VK_NULL_HANDLE) {
     return;
   }
-  if (api.DeviceWaitIdle != nullptr) {
-    api.DeviceWaitIdle(device);
-  }
+  WaitForSubmits();
   for (Slot& slot : slots) {
     CloseFd(slot.release_fence_fd);
     if (slot.fence != VK_NULL_HANDLE) {
@@ -558,6 +628,12 @@ void StvVkProducer::Impl::ApplyProgram(const shadertoy::ShaderProgram& program,
   int32_t result = io_result;
   std::string error;
   if (result == STV_OK) {
+    // SetProgram destroys the old program's pipelines, descriptor pool and
+    // buffers, and leaves it to the caller that no submitted frame still uses
+    // them. A program swapped mid-run -- the example's initial shader replacing
+    // the default, a playlist step -- otherwise frees them under a frame still
+    // on the GPU (VUID-vkDestroyPipeline-pipeline-00765).
+    WaitForSubmits();
     if (renderer && renderer->SetProgram(program)) {
       has_program = true;
       this->program = program;
@@ -750,17 +826,12 @@ void StvVkProducer::Impl::RenderFrame() {
   ihs_frame.color_range = IHS_COLOR_RANGE_DEFAULT;
   ihs_frame.width = slot.image.width;
   ihs_frame.height = slot.image.height;
-  ihs_frame.plane_count = 1;
-  // The registry consumes the fd it is handed; the ring keeps the original.
-  ihs_frame.plane_fd[0] = fcntl(slot.image.dmabuf_fd, F_DUPFD_CLOEXEC, 0);
-  ihs_frame.plane_offset[0] = slot.image.offset;
-  ihs_frame.plane_stride[0] = slot.image.stride;
   ihs_frame.hdr = nullptr;
-  ihs_frame.buffer_id = static_cast<uint32_t>(next_slot);
-
-  if (ihs_frame.plane_fd[0] < 0) {
-    std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n", kTag,
-                 id, ErrnoText(errno).c_str());
+  ihs_frame.buffer_id = id_base + static_cast<uint32_t>(next_slot);
+  // Every memory plane of the modifier: a compressed one keeps its metadata
+  // in extra planes. They share the one dma-buf, but the registry consumes
+  // each plane's fd, so each gets its own dup; the ring keeps the original.
+  if (!FillPlanes(slot.image, id, &ihs_frame)) {
     CloseFd(acquire_fence);
     return;
   }
@@ -769,8 +840,9 @@ void StvVkProducer::Impl::RenderFrame() {
   const int result =
       ihs_pv_submit(view, &ihs_frame, acquire_fence, &release_fence);
   if (result != IHS_PV_OK) {
-    static_cast<void>(close(ihs_frame.plane_fd[0]));
-    CloseFd(acquire_fence);
+    // ihs_pv_submit consumed plane_fd and the acquire fence even though it
+    // failed; closing them here would be a double close. See the matching
+    // note in stv_gl_engine.cc.
     if (!submit_error_logged) {
       submit_error_logged = true;
       std::fprintf(stderr,
@@ -788,10 +860,11 @@ void StvVkProducer::Impl::RenderFrame() {
   if (frame == 1) {
     std::fprintf(stderr,
                  "%s view %d: first frame submitted, %ux%u, %s sync, modifier "
-                 "0x%llx\n",
+                 "0x%llx, %u plane(s)\n",
                  kTag, id, slot.image.width, slot.image.height,
                  release_fence >= 0 ? "explicit" : "implicit",
-                 static_cast<unsigned long long>(slot.image.modifier));
+                 static_cast<unsigned long long>(slot.image.modifier),
+                 slot.image.plane_count);
   }
   if (delta > 0.0) {
     constexpr double kSmoothing = 0.1;

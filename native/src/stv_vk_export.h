@@ -24,9 +24,14 @@
 
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 
 namespace plugin_shadertoy_view {
+
+/// The most memory planes an exported image can have: the VK_EXT
+/// MEMORY_PLANE_0..3 aspects, and the ihs_pv frame's limit.
+inline constexpr uint32_t kMaxExportPlanes = 4;
 
 /// An image on the host's device whose memory is exported as a dma-buf, so the
 /// compositor imports the very memory the shader wrote — no copy at the
@@ -42,11 +47,17 @@ struct StvExportImage {
   VkImage image{VK_NULL_HANDLE};
   VkDeviceMemory memory{VK_NULL_HANDLE};
   /// Owned by the exporter and stable for the image's life. The registry
-  /// consumes the fd it is handed, so dup before every submit.
+  /// consumes the fd it is handed, so dup before every submit -- once per
+  /// plane, since every plane lives in this one dma-buf.
   int dmabuf_fd{-1};
   uint64_t modifier{0};
-  uint32_t offset{0};
-  uint32_t stride{0};
+  /// Memory planes of @modifier. Usually 1, but a compressed modifier keeps
+  /// its metadata in extra planes -- AMD's DCC modifiers have 2 or 3 for a
+  /// single-plane format -- and the compositor cannot import the image
+  /// without all of them.
+  uint32_t plane_count{0};
+  std::array<uint32_t, kMaxExportPlanes> offsets{};
+  std::array<uint32_t, kMaxExportPlanes> strides{};
   uint32_t width{0};
   uint32_t height{0};
 };
@@ -87,6 +98,10 @@ class StvVkExporter {
   /// same question as what the compositor can import. On a Pi 5 that produced a
   /// Broadcom modifier outside the set the scanout plane advertises, and the
   /// view composited as nothing.
+  ///
+  /// A requested modifier must be one the driver lists for the format with
+  /// transfer support; creation fails with a diagnostic otherwise, since
+  /// passing it anyway is invalid usage. It may have several memory planes.
   ///
   /// DRM_FORMAT_MOD_INVALID means "no constraint" — offer the driver every
   /// single-plane modifier it can read and write and let it choose. Only safe

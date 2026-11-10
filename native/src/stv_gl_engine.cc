@@ -334,6 +334,18 @@ namespace {
 // the buffer size, and the previous buffers may still be held by the
 // compositor, so the ring waits on their release fences as it tears down.
 bool RebuildRing(ViewState& state, EGLDisplay display, gbm_device* host_gbm) {
+  // Tell the registry the old buffers are finished with, so it drops their
+  // imports instead of caching them for the life of the view. The new ring
+  // takes fresh ids, so this is about bounding the cache, not correctness --
+  // which is also why a host without ihs_pv_retire_buffer (a weak import)
+  // needs nothing in its place. Retiring an id the registry never saw is a
+  // no-op, so whether a slot was ever submitted does not matter.
+  if (state.ring.ok() && ihs_pv_retire_buffer != nullptr) {
+    for (int slot = 0; slot < DmabufRing::kRingSize; ++slot) {
+      static_cast<void>(
+          ihs_pv_retire_buffer(state.view, state.ring.BufferId(slot)));
+    }
+  }
   state.ring.Destroy();
   if (state.width == 0 || state.height == 0) {
     return false;
@@ -510,18 +522,26 @@ void StvGlEngine::Impl::RenderView(ViewState& state) const {
   frame.color_range = IHS_COLOR_RANGE_DEFAULT;
   frame.width = buffer.width;
   frame.height = buffer.height;
-  frame.plane_count = 1;
-  // The registry CONSUMES the fd it is handed, so every submit gets its own
-  // dup; the ring keeps the original for the slot's lifetime.
-  frame.plane_fd[0] = fcntl(buffer.fd, F_DUPFD_CLOEXEC, 0);
-  frame.plane_offset[0] = buffer.offset;
-  frame.plane_stride[0] = buffer.stride;
   frame.hdr = nullptr;  // Shadertoy output is SDR sRGB
   frame.buffer_id = buffer.buffer_id;
-
-  if (frame.plane_fd[0] < 0) {
+  // Every plane the ring allocated -- a DCC modifier has a metadata plane
+  // beside the color one. All of them live in the one dma-buf, but the
+  // registry CONSUMES each plane's fd separately, so each gets its own dup;
+  // the ring keeps the original for the slot's lifetime.
+  frame.plane_count = buffer.plane_count;
+  for (uint32_t i = 0; i < buffer.plane_count; ++i) {
+    frame.plane_fd[i] = fcntl(buffer.fd, F_DUPFD_CLOEXEC, 0);
+    frame.plane_offset[i] = buffer.offsets.at(i);
+    frame.plane_stride[i] = buffer.strides.at(i);
+    if (frame.plane_fd[i] >= 0) {
+      continue;
+    }
+    // Not handed over yet, so these are still ours to close.
     std::fprintf(stderr, "%s view %d: dup of the dma-buf fd failed: %s\n", kTag,
                  state.id, ErrnoText(errno).c_str());
+    for (uint32_t j = 0; j < i; ++j) {
+      static_cast<void>(close(frame.plane_fd[j]));
+    }
     if (acquire_fence >= 0) {
       static_cast<void>(close(acquire_fence));
     }
@@ -532,12 +552,12 @@ void StvGlEngine::Impl::RenderView(ViewState& state) const {
   const int result =
       ihs_pv_submit(state.view, &frame, acquire_fence, &release_fence);
   if (result != IHS_PV_OK) {
-    // The registry takes the fds only on success, so reclaim them here. Log
-    // once per view rather than once per frame.
-    static_cast<void>(close(frame.plane_fd[0]));
-    if (acquire_fence >= 0) {
-      static_cast<void>(close(acquire_fence));
-    }
+    // Do NOT close plane_fd or the acquire fence here. ihs_pv_submit consumes
+    // both whatever it returns (since ivi-homescreen d7b86860), so
+    // closing them again is a double close -- which surfaces several submits
+    // later as some unrelated fd that reused the number being closed. The
+    // only exception is a frame rejected as malformed on struct_size, which
+    // this one is not. Log once per view rather than once per frame.
     if (!state.submit_error_logged) {
       state.submit_error_logged = true;
       std::fprintf(stderr,

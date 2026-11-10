@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace plugin_shadertoy_view {
@@ -305,15 +306,57 @@ bool DmabufRing::ImportSlot(Slot& slot) {
     std::fprintf(stderr, "%s gbm_bo_get_fd failed\n", kTag);
     return false;
   }
-  slot.stride = gbm_bo_get_stride_for_plane(slot.bo, 0);
-  slot.offset = gbm_bo_get_offset(slot.bo, 0);
   const uint64_t bo_modifier = gbm_bo_get_modifier(slot.bo);
   if (bo_modifier != DRM_FORMAT_MOD_INVALID) {
     modifier_ = bo_modifier;
   }
+  // Every plane the allocator laid out, not just plane 0: a DCC modifier puts
+  // its compression metadata in a second plane, and an import that omits it is
+  // refused with EGL_BAD_MATCH.
+  const int planes = gbm_bo_get_plane_count(slot.bo);
+  if (planes < 1 || std::cmp_greater(planes, kMaxPlanes)) {
+    std::fprintf(stderr, "%s gbm reports %d planes for modifier 0x%llx\n", kTag,
+                 planes, static_cast<unsigned long long>(modifier_));
+    return false;
+  }
+  slot.plane_count = static_cast<uint32_t>(planes);
+  for (uint32_t i = 0; i < slot.plane_count; ++i) {
+    slot.offsets.at(i) = gbm_bo_get_offset(slot.bo, static_cast<int>(i));
+    slot.strides.at(i) =
+        gbm_bo_get_stride_for_plane(slot.bo, static_cast<int>(i));
+  }
 
   // Import the dma-buf as an EGLImage and bind it to a texture. Writes to that
   // texture land in the shared memory the compositor imports.
+  struct PlaneAttribs {
+    EGLint fd;
+    EGLint offset;
+    EGLint pitch;
+    EGLint modifier_lo;
+    EGLint modifier_hi;
+  };
+  static constexpr std::array<PlaneAttribs, kMaxPlanes> kPlaneAttribs{{
+      {.fd = EGL_DMA_BUF_PLANE0_FD_EXT,
+       .offset = EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+       .pitch = EGL_DMA_BUF_PLANE0_PITCH_EXT,
+       .modifier_lo = EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+       .modifier_hi = EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT},
+      {.fd = EGL_DMA_BUF_PLANE1_FD_EXT,
+       .offset = EGL_DMA_BUF_PLANE1_OFFSET_EXT,
+       .pitch = EGL_DMA_BUF_PLANE1_PITCH_EXT,
+       .modifier_lo = EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT,
+       .modifier_hi = EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT},
+      {.fd = EGL_DMA_BUF_PLANE2_FD_EXT,
+       .offset = EGL_DMA_BUF_PLANE2_OFFSET_EXT,
+       .pitch = EGL_DMA_BUF_PLANE2_PITCH_EXT,
+       .modifier_lo = EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT,
+       .modifier_hi = EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT},
+      {.fd = EGL_DMA_BUF_PLANE3_FD_EXT,
+       .offset = EGL_DMA_BUF_PLANE3_OFFSET_EXT,
+       .pitch = EGL_DMA_BUF_PLANE3_PITCH_EXT,
+       .modifier_lo = EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT,
+       .modifier_hi = EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT},
+  }};
   std::vector<EGLint> attribs = {
       EGL_WIDTH,
       static_cast<EGLint>(width_),
@@ -321,18 +364,19 @@ bool DmabufRing::ImportSlot(Slot& slot) {
       static_cast<EGLint>(height_),
       EGL_LINUX_DRM_FOURCC_EXT,
       static_cast<EGLint>(fourcc_),
-      EGL_DMA_BUF_PLANE0_FD_EXT,
-      slot.dmabuf_fd,
-      EGL_DMA_BUF_PLANE0_OFFSET_EXT,
-      static_cast<EGLint>(slot.offset),
-      EGL_DMA_BUF_PLANE0_PITCH_EXT,
-      static_cast<EGLint>(slot.stride),
   };
-  if (modifier_ != DRM_FORMAT_MOD_INVALID) {
-    attribs.push_back(EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT);
-    attribs.push_back(static_cast<EGLint>(modifier_ & 0xFFFFFFFFU));
-    attribs.push_back(EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT);
-    attribs.push_back(static_cast<EGLint>(modifier_ >> 32U));
+  for (uint32_t i = 0; i < slot.plane_count; ++i) {
+    const PlaneAttribs& names = kPlaneAttribs.at(i);
+    attribs.insert(attribs.end(),
+                   {names.fd, slot.dmabuf_fd, names.offset,
+                    static_cast<EGLint>(slot.offsets.at(i)), names.pitch,
+                    static_cast<EGLint>(slot.strides.at(i))});
+    if (modifier_ != DRM_FORMAT_MOD_INVALID) {
+      attribs.insert(
+          attribs.end(),
+          {names.modifier_lo, static_cast<EGLint>(modifier_ & 0xFFFFFFFFU),
+           names.modifier_hi, static_cast<EGLint>(modifier_ >> 32U)});
+    }
   }
   attribs.push_back(EGL_NONE);
 
@@ -347,15 +391,15 @@ bool DmabufRing::ImportSlot(Slot& slot) {
     std::fprintf(stderr,
                  "%s eglCreateImageKHR(dmabuf) failed: 0x%x — %ux%u fourcc "
                  "0x%08x '%c%c%c%c' modifier 0x%016llx (gbm reported "
-                 "0x%016llx) stride %u offset %u\n",
+                 "0x%016llx) %u plane(s), plane 0 stride %u offset %u\n",
                  kTag, eglGetError(), width_, height_, fourcc_,
                  static_cast<char>(fourcc_bytes & 0xFF),
                  static_cast<char>((fourcc_bytes >> 8) & 0xFF),
                  static_cast<char>((fourcc_bytes >> 16) & 0xFF),
                  static_cast<char>((fourcc_bytes >> 24) & 0xFF),
                  static_cast<unsigned long long>(modifier_),
-                 static_cast<unsigned long long>(bo_modifier), slot.stride,
-                 slot.offset);
+                 static_cast<unsigned long long>(bo_modifier), slot.plane_count,
+                 slot.strides[0], slot.offsets[0]);
     return false;
   }
 
@@ -409,6 +453,8 @@ bool DmabufRing::Init(EGLDisplay display,
     }
   }
   next_slot_ = 0;
+  id_base_ = next_id_base_;
+  next_id_base_ += static_cast<uint32_t>(kRingSize);
   initialized_ = true;
   return true;
 }
@@ -489,12 +535,14 @@ ExportedBuffer DmabufRing::Describe(int slot) const {
   out.modifier = modifier_;
   out.width = width_;
   out.height = height_;
-  out.offset = source.offset;
-  out.stride = source.stride;
+  out.plane_count = source.plane_count;
+  out.offsets = source.offsets;
+  out.strides = source.strides;
   out.fd = source.dmabuf_fd;
   // Stable per slot for the ring's lifetime, so the registry imports each
-  // buffer once and reuses the import on every later submit.
-  out.buffer_id = static_cast<uint32_t>(slot);
+  // buffer once and reuses the import on every later submit; fresh for every
+  // ring, so a rebuild is never sampled through the old ring's imports.
+  out.buffer_id = BufferId(slot);
   return out;
 }
 
