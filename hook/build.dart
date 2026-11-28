@@ -90,11 +90,11 @@ String? _sysrootOf(String toolchainFile) {
   // Prefer the literal helper — CMAKE_SYSROOT is often set from it by
   // reference ("${_xc_sysroot}"), which cannot be resolved without CMake.
   for (final name in const ['_xc_sysroot', 'CMAKE_SYSROOT']) {
-    final match = RegExp(
-      'set\\s*\\(\\s*$name\\s+"([^"]+)"',
-    ).firstMatch(text);
+    final match = RegExp('set\\s*\\(\\s*$name\\s+"([^"]+)"').firstMatch(text);
     final value = match?.group(1);
-    if (value != null && !value.contains(r'${') && Directory(value).existsSync()) {
+    if (value != null &&
+        !value.contains(r'${') &&
+        Directory(value).existsSync()) {
       return value;
     }
   }
@@ -113,7 +113,8 @@ Map<String, String> _pkgConfigEnv(String sysroot) {
     for (final base in <String>['$sysroot/usr/lib', '$sysroot/usr/share'])
       if (Directory(base).existsSync())
         for (final entity in Directory(base).listSync())
-          if (entity is Directory && Directory('${entity.path}/pkgconfig').existsSync())
+          if (entity is Directory &&
+              Directory('${entity.path}/pkgconfig').existsSync())
             '${entity.path}/pkgconfig',
     if (Directory('$sysroot/usr/share/pkgconfig').existsSync())
       '$sysroot/usr/share/pkgconfig',
@@ -327,8 +328,10 @@ void main(List<String> args) async {
         'Flutter hook runner does not forward the environment.',
       );
     }
-    stderr.writeln('using ivi-homescreen at ${ihs.sourceDir} '
-        '(libihs_shared from ${ihs.buildDir})');
+    stderr.writeln(
+      'using ivi-homescreen at ${ihs.sourceDir} '
+      '(libihs_shared from ${ihs.buildDir})',
+    );
 
     final buildDir = input.outputDirectory.resolve('cmake/').toFilePath();
     await Directory(buildDir).create(recursive: true);
@@ -337,8 +340,10 @@ void main(List<String> args) async {
 
     if (!File('${buildDir}CMakeCache.txt').existsSync()) {
       await _run('cmake', <String>[
-        '-S', nativeRoot,
-        '-B', buildDir,
+        '-S',
+        nativeRoot,
+        '-B',
+        buildDir,
         if (crossToolchain != null) '-DCMAKE_TOOLCHAIN_FILE=$crossToolchain',
         '-DCMAKE_BUILD_TYPE=Release',
         '-DSTV_IHS_DIR=${ihs.sourceDir}',
