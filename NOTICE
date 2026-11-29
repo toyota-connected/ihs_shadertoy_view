@@ -1,5 +1,5 @@
 shadertoy_view
-Copyright 2026 Joel Winarske
+Copyright 2026 Toyota Connected North America
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -7,8 +7,8 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 This product includes software developed at Toyota Connected North America.
 
 Portions of native/src/ are derived from the maplibre_view plugin
-(Copyright 2026 Toyota Connected North America, Apache-2.0). Files carrying a
-Toyota Connected copyright line note the derivation in their header comment:
+(Copyright 2026 Toyota Connected North America, Apache-2.0). Each of these
+files notes the derivation in its header comment:
 
   native/src/standard_codec.h   adapted from maplibre_view's decode-only
                                 StandardMessageCodec reader.

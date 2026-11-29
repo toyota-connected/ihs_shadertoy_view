@@ -378,8 +378,9 @@ display immediately afterwards.
 
 ## Licensing
 
-Apache-2.0. See `LICENSE` and `NOTICE`; parts of `native/src/` are derived from
-Toyota Connected's `maplibre_view` and carry its copyright line.
+Apache-2.0, Copyright 2026 Toyota Connected North America. See `LICENSE` and
+`NOTICE`; `NOTICE` lists the parts of `native/src/` derived from Toyota
+Connected's `maplibre_view`, and each of those files says so in its header.
 
 The repository holds no third-party code, but the library it builds does:
 shadertoy-cxx, and the stb_image and nlohmann/json it vendors, are linked into
