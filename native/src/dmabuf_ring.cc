@@ -483,6 +483,12 @@ void DmabufRing::DestroySlot(Slot& slot) {
   slot = Slot{};
 }
 
+void DmabufRing::DropReleaseFences() {
+  for (Slot& slot : slots_) {
+    CloseFd(slot.release_fence_fd);
+  }
+}
+
 void DmabufRing::Destroy() {
   for (Slot& slot : slots_) {
     DestroySlot(slot);

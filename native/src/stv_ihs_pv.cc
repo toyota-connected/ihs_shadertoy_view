@@ -273,7 +273,16 @@ void OnDispose(void* user_data) {
     StvRemoveVkProducer(id);
     return;
   }
-  StvGlEngine::Instance().RemoveView(id);
+  // At shutdown the shell removes the platform-view host before it disposes
+  // the views. The release fences of the frames still out then never signal,
+  // and waiting on them holds the exit up by a timeout per buffer. Dispose
+  // runs on the platform thread, so the capability query can be asked here,
+  // and it answers NO_REGISTRY exactly when the host is gone.
+  IhsPvCapabilities caps{};
+  caps.struct_size = sizeof(IhsPvCapabilities);
+  const bool host_gone =
+      ihs_pv_query_capabilities(&caps) == IHS_PV_ERR_NO_REGISTRY;
+  StvGlEngine::Instance().RemoveView(id, host_gone);
 }
 
 int ShadertoyFactory(const IhsPvCreateInfo* info,

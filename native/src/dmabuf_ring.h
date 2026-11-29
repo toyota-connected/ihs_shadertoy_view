@@ -102,6 +102,11 @@ class DmabufRing {
 
   void Destroy();
 
+  // Close every outstanding release fence without waiting on it. For when the
+  // host that would have signaled them is gone, so Destroy() has nothing to
+  // wait for.
+  void DropReleaseFences();
+
   // Take the next slot, if the compositor has released it. Returns the slot
   // index, or -1 when the ring is not initialized OR the next slot is still in
   // flight — the caller skips the frame and retries at its next deadline
