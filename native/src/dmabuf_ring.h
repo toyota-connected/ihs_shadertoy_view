@@ -1,6 +1,5 @@
 /*
  * Copyright 2026 Toyota Connected North America
- * Copyright 2026 Joel Winarske
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -101,6 +100,11 @@ class DmabufRing {
                           uint64_t modifier);
 
   void Destroy();
+
+  // Close every outstanding release fence without waiting on it. For when the
+  // host that would have signaled them is gone, so Destroy() has nothing to
+  // wait for.
+  void DropReleaseFences();
 
   // Take the next slot, if the compositor has released it. Returns the slot
   // index, or -1 when the ring is not initialized OR the next slot is still in

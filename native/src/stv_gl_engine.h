@@ -1,6 +1,5 @@
 /*
  * Copyright 2026 Toyota Connected North America
- * Copyright 2026 Joel Winarske
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -90,7 +89,11 @@ class StvGlEngine {
   // goes. Called from the dispose callback, before the shell tears down the
   // EGL display it shares with us — returning early would leave the engine
   // making GL calls against a dead display.
-  void RemoveView(int32_t id);
+  //
+  // @host_gone says the platform-view host was already removed, as it is at
+  // shutdown: no release fence still out will ever signal, so teardown does
+  // not wait on them.
+  void RemoveView(int32_t id, bool host_gone);
 
   // New physical size; the ring is rebuilt at this size on the next frame.
   void ResizeView(int32_t id, uint32_t width, uint32_t height);

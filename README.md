@@ -12,7 +12,21 @@ by Dart through native assets.
 
 ## Status
 
-Targets ivi-homescreen [`v3.0.0`][ihs-3.0] (shared ABI 1.23).
+Targets ivi-homescreen 3.0 (shared ABI 1.23): the [`v3.0.0`][ihs-3.0] release
+and the `v3.0` branch after it. The plugin-facing surface has not moved since
+the tag — `shared/` (`ihs/platform_view.h` and `libihs_shared`) is unchanged at
+`9c6dac86` (`v3.0.0-113`), and this package builds against that tree as it is.
+The runs in the table are on 3.0.0. The two DRM backends have been re-run at
+`9c6dac86` on the Raspberry Pi 5: four views each, no submit failures, clean
+exit. The two Wayland backends have not been re-run on the branch.
+
+What the branch changes is on the host side, and a view gets it without a
+rebuild: the shell now draws a platform view under the mutations Flutter wraps
+it in. `Transform.scale`, `ClipRect`, `ClipRRect`, `Opacity` and
+`FadeTransition`, rotation, mirroring and perspective all apply to the view,
+where 3.0.0 drew it upright, opaque and unclipped at its laid-out size. A view
+under an animated scale keeps one buffer size, so it is not resized every
+frame.
 
 | Backend | State |
 |---|---|
@@ -364,8 +378,17 @@ display immediately afterwards.
 
 ## Licensing
 
-Apache-2.0. See `LICENSE` and `NOTICE`; parts of `native/src/` are derived from
-Toyota Connected's `maplibre_view` and carry its copyright line.
+Apache-2.0, Copyright 2026 Toyota Connected North America. See `LICENSE` and
+`NOTICE`; `NOTICE` lists the parts of `native/src/` derived from Toyota
+Connected's `maplibre_view`, and each of those files says so in its header.
+
+The repository holds no third-party code, but the library it builds does:
+shadertoy-cxx, and the stb_image and nlohmann/json it vendors, are linked into
+`libshadertoy_view.so` statically, and so is glslang on a build that finds it.
+All are permissively licensed (MIT and BSD; glslang's generated parser is GPL-3
+with the Bison exception). Their notices are in `LICENSE` after the Apache
+text, which is where Flutter collects what it writes to a bundle's
+`NOTICES.Z`, so a bundle built from this package carries them.
 
 **Shaders are not covered by this license.** The plugin ships none. Shaders
 published on shadertoy.com are per-shader licensed and default to

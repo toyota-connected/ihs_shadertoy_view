@@ -1,6 +1,5 @@
 /*
  * Copyright 2026 Toyota Connected North America
- * Copyright 2026 Joel Winarske
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -808,16 +807,19 @@ void StvGlEngine::AddView(IhsPlatformView* view,
   });
 }
 
-void StvGlEngine::RemoveView(int32_t id) {
+void StvGlEngine::RemoveView(int32_t id, bool host_gone) {
   bool stop_thread = false;
   // Teardown must complete before this returns: the shell tears down the EGL
   // display it shares with us right after dispose, and a still-running engine
   // would then be making GL calls against a dead display.
-  impl_->PostAndWait([impl = impl_, id, &stop_thread]() {
+  impl_->PostAndWait([impl = impl_, id, host_gone, &stop_thread]() {
     const auto it = std::ranges::find_if(
         impl->views,
         [id](const std::unique_ptr<ViewState>& v) { return v->id == id; });
     if (it != impl->views.end()) {
+      if (host_gone) {
+        (*it)->ring.DropReleaseFences();
+      }
       impl->views.erase(it);
     }
     stop_thread = impl->views.empty();

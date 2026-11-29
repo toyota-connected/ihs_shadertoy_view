@@ -1,5 +1,5 @@
 shadertoy_view
-Copyright 2026 Joel Winarske
+Copyright 2026 Toyota Connected North America
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
@@ -7,28 +7,54 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 This product includes software developed at Toyota Connected North America.
 
 Portions of native/src/ are derived from the maplibre_view plugin
-(Copyright 2026 Toyota Connected North America, Apache-2.0). Files carrying a
-Toyota Connected copyright line note the derivation in their header comment:
+(Copyright 2026 Toyota Connected North America, Apache-2.0). Each of these
+files notes the derivation in its header comment:
 
-  native/src/standard_codec.h   adapted verbatim in structure from
-                                maplibre_view's decode-only StandardMessageCodec
-                                reader.
+  native/src/standard_codec.h   adapted from maplibre_view's decode-only
+                                StandardMessageCodec reader.
   native/src/dmabuf_ring.cc     the gbm-import ring (dma-buf imported AS a GL
-                                texture and rendered into, rather than a GL
+  native/src/dmabuf_ring.h      texture and rendered into, rather than a GL
                                 texture exported to a dma-buf) follows
                                 maplibre_view's gl_map_renderer.cc.
   native/src/stv_gl_engine.cc   the single-engine-thread / N-views structure
-                                follows maplibre_view's gl_map_engine.cc.
+  native/src/stv_gl_engine.h    follows maplibre_view's gl_map_engine.cc.
+  native/src/stv_vk_export.cc   the exportable-image allocation follows
+  native/src/stv_vk_export.h    maplibre_view's dmabuf_export.cc.
+  native/src/stv_vk_producer.cc the render/copy/release/submit sequence
+  native/src/stv_vk_producer.h  follows maplibre_view's mlv_ihs_pv.cc.
 
 ------------------------------------------------------------------------------
-This product depends on, but does not redistribute, the following:
+Third-party software
 
-  ivi-homescreen (ihs_shared, ihs/platform_view.h)
-      Copyright 2026 Toyota Connected North America — Apache-2.0
+This source tree contains no third-party code: shadertoy-cxx is fetched at
+build time, and ivi-homescreen is linked from a checkout the builder provides.
+
+The library built from it, libshadertoy_view.so, does contain third-party
+code, linked in statically. Anyone distributing that library, or a bundle that
+includes it, distributes these too, and their notices must go with it. The
+full texts are in LICENSE, which is also where Flutter collects the notices it
+puts in a bundle's NOTICES.Z:
 
   shadertoy-cxx
-      Copyright (c) 2026 shadertoy-cxx contributors — MIT
+      Copyright (c) 2026 shadertoy-cxx contributors -- MIT
 
-  stb_image (vendored by shadertoy-cxx)
-      Public domain / MIT
+  stb_image v2.30 (vendored by shadertoy-cxx)
+      Copyright (c) 2017 Sean Barrett -- MIT, or public domain
+
+  JSON for Modern C++ v3.11.3 (nlohmann/json, vendored by shadertoy-cxx)
+      Copyright (c) 2013-2022 Niels Lohmann -- MIT
+
+  glslang (only in builds that find it at configure time; the configure
+  output says "linking glslang for GLSL->SPIR-V" when it is)
+      Copyright The Khronos Group Inc. and others -- BSD-3-Clause,
+      BSD-2-Clause, MIT, Apache-2.0, and GPL-3.0-or-later with the Bison
+      exception for the generated parser
+
+Linked dynamically and not distributed with this product:
+
+  ivi-homescreen (libihs_shared, ihs/platform_view.h)
+      Copyright 2026 Toyota Connected North America -- Apache-2.0
+
+  The target's EGL, OpenGL ES, gbm, libdrm, Vulkan loader, PipeWire, ALSA and
+  SPIRV-Tools libraries, under their own licenses.
 ------------------------------------------------------------------------------

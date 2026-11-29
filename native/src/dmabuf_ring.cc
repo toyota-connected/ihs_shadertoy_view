@@ -1,6 +1,5 @@
 /*
  * Copyright 2026 Toyota Connected North America
- * Copyright 2026 Joel Winarske
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -481,6 +480,12 @@ void DmabufRing::DestroySlot(Slot& slot) {
     gbm_bo_destroy(slot.bo);
   }
   slot = Slot{};
+}
+
+void DmabufRing::DropReleaseFences() {
+  for (Slot& slot : slots_) {
+    CloseFd(slot.release_fence_fd);
+  }
 }
 
 void DmabufRing::Destroy() {
