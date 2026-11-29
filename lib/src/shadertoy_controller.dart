@@ -42,7 +42,8 @@ class ShadertoyStats {
   /// Frames submitted since the view was created.
   final int frame;
 
-  /// Current ring size, in physical pixels.
+  /// The size the shader renders at: the view's physical size times its
+  /// render scale.
   final int width;
   final int height;
 
@@ -172,6 +173,19 @@ class ShadertoyController {
   set targetFps(double value) {
     if (!_disposed) {
       ffi.stv_set_target_fps(viewId, value);
+    }
+  }
+
+  /// Render at this fraction of the view's physical size, and let the shell
+  /// scale the frame up. Clamped to 0.1–1.0. `iResolution`, `fragCoord`,
+  /// `iMouse` and Buffer A–D all follow the render size.
+  ///
+  /// Shaders share the GPU with Flutter, and on a GPU that does not preempt
+  /// the UI waits out every shader frame. Most shaders cost per pixel, so this
+  /// shortens that wait; [targetFps] only spaces it out.
+  set renderScale(double value) {
+    if (!_disposed) {
+      ffi.stv_set_render_scale(viewId, value);
     }
   }
 

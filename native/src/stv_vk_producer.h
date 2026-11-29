@@ -89,6 +89,7 @@ class StvVkProducer {
   void SetMediaDir(std::string dir);
   void SetAudioEnabled(bool enabled);
   void SetTargetFps(double fps);
+  void SetRenderScale(double scale);
 
   [[nodiscard]] bool Stats(StvStats* out) const;
   [[nodiscard]] int32_t LastError(char* buf, size_t len) const;

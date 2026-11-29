@@ -36,6 +36,9 @@ struct ViewConfig {
   std::string media_dir;      // resolves Shadertoy channel media paths
   double time_scale{1.0};
   double target_fps{60.0};
+  // Fraction of the view's physical size the shader renders at; the shell
+  // scales the frame back up. See render_scale.h.
+  double render_scale{1.0};
   bool paused{false};
   bool audio_enabled{false};
   // Shadertoy's Image pass is opaque, so the default requests an opaque format
@@ -122,6 +125,7 @@ class StvGlEngine {
   void SetMediaDir(int32_t id, std::string dir);
   void SetAudioEnabled(int32_t id, bool enabled);
   void SetTargetFps(int32_t id, double fps);
+  void SetRenderScale(int32_t id, double scale);
 
   // ── Telemetry. Read a snapshot the engine thread publishes each frame. ────
   [[nodiscard]] bool Stats(int32_t id, StvStats* out) const;

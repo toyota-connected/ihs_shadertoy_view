@@ -111,6 +111,9 @@ external void stv_set_audio_enabled(int viewId, int enable);
 @Native<Void Function(Uint64, Double)>()
 external void stv_set_target_fps(int viewId, double fps);
 
+@Native<Void Function(Uint64, Double)>()
+external void stv_set_render_scale(int viewId, double scale);
+
 @Native<Int32 Function(Uint64, Pointer<Char>, Size)>()
 external int stv_last_error(int viewId, Pointer<Char> buf, int len);
 

@@ -82,7 +82,8 @@ typedef struct StvStats {
   size_t struct_size;
   double fps;     /* smoothed frames per second */
   uint64_t frame; /* frames submitted since the view was created */
-  uint32_t width; /* current ring size, physical pixels */
+  uint32_t width; /* the size the shader renders at: physical pixels times the
+                     render scale */
   uint32_t height;
   uint32_t shader_generation;
   int32_t last_result;   /* StvResult of the last completed set-shader */
@@ -149,6 +150,18 @@ STV_EXPORT void stv_set_audio_enabled(uint64_t view_id, int32_t enable);
  * <= 0 restores the default (60).
  */
 STV_EXPORT void stv_set_target_fps(uint64_t view_id, double fps);
+
+/*
+ * Render at @scale times the view's physical size, and let the shell scale the
+ * frame up to the view. 1.0 is full size; values are clamped to [0.1, 1.0], and
+ * <= 0 restores 1.0. iResolution, fragCoord, iMouse and Buffer A-D all follow
+ * the render size, so a shader sees a smaller canvas rather than a cropped one.
+ *
+ * Shaders share the GPU with Flutter, and on a GPU that does not preempt, the
+ * UI waits out every shader frame. Most shaders cost per pixel, so this is the
+ * control that shortens that wait; stv_set_target_fps only spaces it out.
+ */
+STV_EXPORT void stv_set_render_scale(uint64_t view_id, double scale);
 
 /*
  * Copy the most recent compile/link diagnostic for @view_id into @buf as a

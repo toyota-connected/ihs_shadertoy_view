@@ -128,6 +128,17 @@ void stv_set_audio_enabled(uint64_t view_id, int32_t enable) {
   }
 }
 
+void stv_set_render_scale(uint64_t view_id, double scale) {
+  int32_t id = 0;
+  if (ToViewId(view_id, id)) {
+    if (StvVkProducer* vk = StvFindVkProducer(id); vk != nullptr) {
+      vk->SetRenderScale(scale);
+    } else {
+      StvGlEngine::Instance().SetRenderScale(id, scale);
+    }
+  }
+}
+
 void stv_set_target_fps(uint64_t view_id, double fps) {
   int32_t id = 0;
   if (ToViewId(view_id, id)) {

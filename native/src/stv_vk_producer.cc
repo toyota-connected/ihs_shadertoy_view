@@ -48,6 +48,7 @@
 
 #include "mouse_state.h"
 #include "pausable_clock.h"
+#include "render_scale.h"
 #include "stv_shared_audio.h"
 #include "stv_vk_export.h"
 
@@ -288,8 +289,15 @@ struct StvVkProducer::Impl {
   // ── Per-view state, producer thread only ──────────────────────────────────
   PausableClock clock;
   MouseState mouse;
+  // The size the shader renders at: the view's physical size times
+  // render_scale. The ring, iResolution and the mouse all work in this size;
+  // the shell scales the frame up to the view.
   uint32_t width{0};
   uint32_t height{0};
+  // The view's physical size, as the resize callback last reported it.
+  uint32_t view_width{0};
+  uint32_t view_height{0};
+  double render_scale{kDefaultRenderScale};
   double logical_width{0.0};
   double logical_height{0.0};
   std::string media_dir;
@@ -372,6 +380,9 @@ struct StvVkProducer::Impl {
                                     uint32_t* out) const;
   [[nodiscard]] bool CreateRenderTarget();
   [[nodiscard]] bool EnsureRing();
+  // Recompute width/height from the view size and render_scale, and mark the
+  // ring for a rebuild only when they changed.
+  void ApplyRenderSize();
   void RetireRing() const;
   /// Block until every submit this producer made has finished on the GPU.
   void WaitForSubmits();
@@ -961,8 +972,11 @@ std::unique_ptr<StvVkProducer> StvVkProducer::Create(IhsPlatformView* view,
   impl.queue_family = vk.queue_family_index;
   impl.queue_lock = vk.queue_lock;
   impl.queue_unlock = vk.queue_unlock;
-  impl.width = width;
-  impl.height = height;
+  impl.view_width = width;
+  impl.view_height = height;
+  impl.render_scale = ClampRenderScale(config.render_scale);
+  impl.width = ScaledExtent(width, impl.render_scale);
+  impl.height = ScaledExtent(height, impl.render_scale);
   impl.logical_width = logical_width;
   impl.logical_height = logical_height;
   impl.media_dir = config.media_dir;
@@ -1067,14 +1081,29 @@ void StvVkProducer::Stop() {
   }
 }
 
+void StvVkProducer::Impl::ApplyRenderSize() {
+  const uint32_t w = ScaledExtent(view_width, render_scale);
+  const uint32_t h = ScaledExtent(view_height, render_scale);
+  if (width == w && height == h) {
+    return;
+  }
+  width = w;
+  height = h;
+  ring_dirty = true;
+}
+
 void StvVkProducer::Resize(uint32_t width, uint32_t height) {
   impl_->Post([p = impl_.get(), width, height]() {
-    if (p->width == width && p->height == height) {
-      return;
-    }
-    p->width = width;
-    p->height = height;
-    p->ring_dirty = true;
+    p->view_width = width;
+    p->view_height = height;
+    p->ApplyRenderSize();
+  });
+}
+
+void StvVkProducer::SetRenderScale(double scale) {
+  impl_->Post([p = impl_.get(), scale]() {
+    p->render_scale = ClampRenderScale(scale);
+    p->ApplyRenderSize();
   });
 }
 
