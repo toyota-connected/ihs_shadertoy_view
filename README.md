@@ -184,6 +184,15 @@ Known gaps:
   whatever `targetFps` is. `renderScale` is the control that shortens it.
   Measured on a Pi 5 in
   [Shaders share the GPU with Flutter](#shaders-share-the-gpu-with-flutter).
+- **On drm-kms-egl, Flutter can stay at 30 fps after a GPU overload.** After a
+  few seconds of a shader that saturates the GPU, ending the load -- by pausing
+  the view or lowering its `renderScale` -- sometimes leaves Flutter presenting
+  at exactly 30 fps while every view renders at 59, even with the expensive view
+  paused. Seen on a Pi 5 in ten of eleven runs. Turning off the shell's vsync
+  pacing (`IVI_VSYNC_PACE=0`) or its adaptive repaint window
+  (`IVI_DRM_REPAINT_WINDOW_ADAPT=0`) does not clear it, and drm-kms-vulkan
+  recovers. The cause is not yet known; starting a view at the scale it needs,
+  rather than lowering it after an overload, avoids it.
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
@@ -436,7 +445,8 @@ Most Shadertoy shaders cost per pixel, so this shortens each shader frame where
   (an estimated 11 ms, not measured), and Flutter runs at 40. What decides Flutter's rate is the GPU time the shader spends per
   second -- render scale and `targetFps` together.
 - **Changing it at runtime takes effect within a second** on both backends:
-  the ring is rebuilt at the new size and the old buffers retired.
+  the ring is rebuilt at the new size and the old buffers retired. On EGL,
+  lowering it to end an overload can leave Flutter at 30 fps; see Known gaps.
 
 So set `renderScale` so that a shader frame stays well inside a refresh, then
 use `targetFps` for whatever budget remains. A view that reached its target
