@@ -119,6 +119,7 @@ ViewConfig DecodeConfig(const IhsPvCreateInfo* info) {
   ParamString(params, "media_dir", config.media_dir);
   ParamDouble(params, "time_scale", config.time_scale);
   ParamDouble(params, "target_fps", config.target_fps);
+  ParamDouble(params, "render_scale", config.render_scale);
   ParamBool(params, "paused", config.paused);
   ParamBool(params, "audio", config.audio_enabled);
   ParamBool(params, "needs_alpha", config.needs_alpha);

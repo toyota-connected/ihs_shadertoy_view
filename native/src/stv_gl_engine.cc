@@ -53,6 +53,7 @@
 #include "dmabuf_ring.h"
 #include "mouse_state.h"
 #include "pausable_clock.h"
+#include "render_scale.h"
 #include "stv_shared_audio.h"
 
 namespace plugin_shadertoy_view {
@@ -151,8 +152,15 @@ struct ViewState {
   PausableClock clock;
   MouseState mouse;
 
+  // The size the shader renders at: the view's physical size times
+  // render_scale. Everything downstream -- the ring, iResolution, the mouse --
+  // works in this size; the shell scales the frame up to the view.
   uint32_t width{0};
   uint32_t height{0};
+  // The view's physical size, as the resize callback last reported it.
+  uint32_t view_width{0};
+  uint32_t view_height{0};
+  double render_scale{kDefaultRenderScale};
   double logical_width{0.0};
   double logical_height{0.0};
   std::string media_dir;
@@ -763,8 +771,11 @@ void StvGlEngine::AddView(IhsPlatformView* view,
     state->view = view;
     state->id = id;
     state->grant = grant;
-    state->width = width;
-    state->height = height;
+    state->view_width = width;
+    state->view_height = height;
+    state->render_scale = ClampRenderScale(config.render_scale);
+    state->width = ScaledExtent(width, state->render_scale);
+    state->height = ScaledExtent(height, state->render_scale);
     state->logical_width = logical_width;
     state->logical_height = logical_height;
     state->media_dir = config.media_dir;
@@ -848,14 +859,35 @@ void StvGlEngine::RemoveView(int32_t id, bool host_gone) {
   }
 }
 
+namespace {
+
+// Recompute the render size from the view size and scale, and rebuild the ring
+// only when it actually changed.
+void ApplyRenderSize(ViewState& state) {
+  const uint32_t width = ScaledExtent(state.view_width, state.render_scale);
+  const uint32_t height = ScaledExtent(state.view_height, state.render_scale);
+  if (state.width == width && state.height == height) {
+    return;
+  }
+  state.width = width;
+  state.height = height;
+  state.ring_dirty = true;
+}
+
+}  // namespace
+
 void StvGlEngine::ResizeView(int32_t id, uint32_t width, uint32_t height) {
   impl_->PostToView(id, [width, height](ViewState& state) {
-    if (state.width == width && state.height == height) {
-      return;
-    }
-    state.width = width;
-    state.height = height;
-    state.ring_dirty = true;
+    state.view_width = width;
+    state.view_height = height;
+    ApplyRenderSize(state);
+  });
+}
+
+void StvGlEngine::SetRenderScale(int32_t id, double scale) {
+  impl_->PostToView(id, [scale](ViewState& state) {
+    state.render_scale = ClampRenderScale(scale);
+    ApplyRenderSize(state);
   });
 }
 

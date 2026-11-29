@@ -68,6 +68,7 @@ class ShadertoyView extends StatefulWidget {
     this.paused = false,
     this.timeScale = 1.0,
     this.targetFps = 60.0,
+    this.renderScale = 1.0,
     this.audioEnabled = false,
     this.needsAlpha = false,
     this.onCreated,
@@ -96,6 +97,10 @@ class ShadertoyView extends StatefulWidget {
   /// Initial render-rate cap. This is what paces the loop on an implicit-sync
   /// grant; without it a shader will consume an entire GPU.
   final double targetFps;
+
+  /// Initial fraction of the view's physical size the shader renders at; the
+  /// shell scales the frame up. See [ShadertoyController.renderScale].
+  final double renderScale;
 
   /// Feed audio capture to the shader's audio channels.
   final bool audioEnabled;
@@ -249,6 +254,7 @@ class _ShadertoyPlatformViewController extends PlatformViewController {
       'paused': _config.paused.toString(),
       'time_scale': _config.timeScale.toString(),
       'target_fps': _config.targetFps.toString(),
+      'render_scale': _config.renderScale.toString(),
       'audio': _config.audioEnabled.toString(),
       'needs_alpha': _config.needsAlpha.toString(),
     };

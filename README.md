@@ -181,8 +181,18 @@ Known gaps:
 
 - **An expensive shader slows Flutter and the other views.** Shaders share the
   GPU with Flutter, and a long shader frame stalls the UI for its whole length,
-  whatever `targetFps` is. Measured on a Pi 5 in
+  whatever `targetFps` is. `renderScale` is the control that shortens it.
+  Measured on a Pi 5 in
   [Shaders share the GPU with Flutter](#shaders-share-the-gpu-with-flutter).
+- **On drm-kms-egl, Flutter can stay at 30 fps after a GPU overload.** After a
+  few seconds of a shader that saturates the GPU, ending the load -- by pausing
+  the view or lowering its `renderScale` -- sometimes leaves Flutter presenting
+  at exactly 30 fps while every view renders at 59, even with the expensive view
+  paused. Seen on a Pi 5 in ten of eleven runs. Turning off the shell's vsync
+  pacing (`IVI_VSYNC_PACE=0`) or its adaptive repaint window
+  (`IVI_DRM_REPAINT_WINDOW_ADAPT=0`) does not clear it, and drm-kms-vulkan
+  recovers. The cause is not yet known; starting a view at the scale it needs,
+  rather than lowering it after an overload, avoids it.
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
@@ -325,6 +335,7 @@ ShadertoyView(
   shaderSource: myImageShaderBody,   // or shaderPath: 'shader.json'
   onCreated: (controller) {
     controller.targetFps = 30;       // pacing cap
+    controller.renderScale = 0.5;    // render at half size; the shell scales up
     controller.setPlaylist(paths, interval: const Duration(seconds: 20));
   },
 )
@@ -398,11 +409,48 @@ What it shows:
   (Vulkan) once a second, each time that shader draws. A lower `targetFps`
   spaces the hitches out; it does not make them shorter.
 
-So the per-frame cost is the number to watch: a smaller view, or a simpler
-shader, rather than a lower `targetFps`. The likely reason Flutter waits out
-each shader frame is that v3d runs GPU jobs to completion without preempting
-them. That is an inference, not something measured, and a desktop GPU that
-preempts may do better; none was tested.
+So the per-frame cost is the number to watch, rather than the frame rate. The
+likely reason Flutter waits out each shader frame is that v3d runs GPU jobs to
+completion without preempting them. That is an inference, not something
+measured, and a desktop GPU that preempts may do better; none was tested.
+
+### Render scale
+
+`renderScale` (`ShadertoyView(renderScale:)`, `controller.renderScale`, or
+`stv_set_render_scale`) renders a view at a fraction of its physical size, and
+the shell scales the frame up to the view. `iResolution`, `fragCoord`, `iMouse`
+and Buffer A–D all follow the render size, so a shader sees a smaller canvas
+rather than a cropped one. It is clamped to 0.1–1.0 and can change while the
+view runs.
+
+Most Shadertoy shaders cost per pixel, so this shortens each shader frame where
+`targetFps` only spaces them out. Same setup as above, `targetFps` left at 60:
+
+| view 0 shader | `renderScale` | view 0, EGL / Vulkan | other views, EGL / Vulkan | Flutter, EGL / Vulkan |
+|---|---|---|---|---|
+| heavy | 1.0 | 27 / 25 fps | 27 / 26 fps | 3.9 / 10 fps |
+| heavy | 0.75 | 46 / 43 | 46 / 45 | 6.7 / 16 |
+| heavy | 0.5 | 59 / 59 | 59 / 59 | 54 / 57 |
+| heavy | 0.35 | 59 / 59 | 59 / 59 | 59 / 59 |
+| very heavy | 0.5 | 23 / 19 | 22 / 20 | 3.0 / 8.5 |
+| very heavy | 0.35 | 42 / 37 | 43 / 38 | 6.1 / 15 |
+| very heavy | 0.25 | 59 / 56 | 59 / 57 | 40 / 40 |
+
+- **It works until the shader is still GPU-bound.** While the scaled shader
+  cannot reach its `targetFps`, it keeps the GPU saturated and Flutter is
+  starved, as at full size: at 0.75 the heavy shader ran at 46 fps and Flutter
+  at 6.7. Flutter only recovers once a shader frame fits with room to spare.
+- **Reaching `targetFps` is not enough.** At 0.25 the very heavy shader holds
+  59 fps, but each frame still costs about a sixteenth of its full-size one
+  (an estimated 11 ms, not measured), and Flutter runs at 40. What decides Flutter's rate is the GPU time the shader spends per
+  second -- render scale and `targetFps` together.
+- **Changing it at runtime takes effect within a second** on both backends:
+  the ring is rebuilt at the new size and the old buffers retired. On EGL,
+  lowering it to end an overload can leave Flutter at 30 fps; see Known gaps.
+
+So set `renderScale` so that a shader frame stays well inside a refresh, then
+use `targetFps` for whatever budget remains. A view that reached its target
+before scaling gains nothing from a lower scale but a softer picture.
 
 ## Design notes
 

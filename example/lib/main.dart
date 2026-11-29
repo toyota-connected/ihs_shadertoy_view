@@ -102,6 +102,7 @@ class _ShaderCellState extends State<ShaderCell> {
   ShadertoyController? _controller;
   late DemoShader _current = widget.initial;
   bool _paused = false;
+  double _renderScale = 1.0;
   ShadertoyStats? _stats;
 
   void _onCreated(ShadertoyController controller) {
@@ -119,6 +120,11 @@ class _ShaderCellState extends State<ShaderCell> {
         ).showSnackBar(SnackBar(content: Text('${_current.name}: $error')));
       }
     });
+  }
+
+  void _setRenderScale(double scale) {
+    setState(() => _renderScale = scale);
+    _controller?.renderScale = scale;
   }
 
   void _select(DemoShader shader) {
@@ -244,8 +250,10 @@ class _ShaderCellState extends State<ShaderCell> {
             shaders: demoShaders,
             current: _current,
             paused: _paused,
+            renderScale: _renderScale,
             stats: _stats,
             onSelect: _select,
+            onRenderScale: _setRenderScale,
             onTogglePaused: _togglePaused,
             onRefreshStats: _refreshStats,
           ),
@@ -255,13 +263,18 @@ class _ShaderCellState extends State<ShaderCell> {
   }
 }
 
+/// Render scales the picker offers.
+const List<double> _renderScales = <double>[1.0, 0.75, 0.5, 0.35, 0.25];
+
 class _ControlBar extends StatelessWidget {
   const _ControlBar({
     required this.shaders,
     required this.current,
     required this.paused,
+    required this.renderScale,
     required this.stats,
     required this.onSelect,
+    required this.onRenderScale,
     required this.onTogglePaused,
     required this.onRefreshStats,
   });
@@ -269,8 +282,10 @@ class _ControlBar extends StatelessWidget {
   final List<DemoShader> shaders;
   final DemoShader current;
   final bool paused;
+  final double renderScale;
   final ShadertoyStats? stats;
   final void Function(DemoShader) onSelect;
+  final void Function(double) onRenderScale;
   final VoidCallback onTogglePaused;
   final VoidCallback onRefreshStats;
 
@@ -295,6 +310,25 @@ class _ControlBar extends StatelessWidget {
             onChanged: (shader) {
               if (shader != null) {
                 onSelect(shader);
+              }
+            },
+          ),
+          // Render below the view's size and let the shell scale it up: the
+          // control that keeps an expensive shader from stalling the UI.
+          DropdownButton<double>(
+            value: renderScale,
+            underline: const SizedBox.shrink(),
+            isDense: true,
+            items: <DropdownMenuItem<double>>[
+              for (final scale in _renderScales)
+                DropdownMenuItem<double>(
+                  value: scale,
+                  child: Text('${(scale * 100).round()}%'),
+                ),
+            ],
+            onChanged: (scale) {
+              if (scale != null) {
+                onRenderScale(scale);
               }
             },
           ),
