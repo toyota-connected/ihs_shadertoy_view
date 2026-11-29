@@ -190,9 +190,21 @@ Known gaps:
   at exactly 30 fps while every view renders at 59, even with the expensive view
   paused. Seen on a Pi 5 in ten of eleven runs. Turning off the shell's vsync
   pacing (`IVI_VSYNC_PACE=0`) or its adaptive repaint window
-  (`IVI_DRM_REPAINT_WINDOW_ADAPT=0`) does not clear it, and drm-kms-vulkan
-  recovers. The cause is not yet known; starting a view at the scale it needs,
-  rather than lowering it after an overload, avoids it.
+  (`IVI_DRM_REPAINT_WINDOW_ADAPT=0`) does not clear it, and neither does a
+  wider window (`IVI_DRM_REPAINT_WINDOW_US=12000`); drm-kms-vulkan recovers.
+  The fix belongs in the shell, not this plugin. Running it with
+  `--drm-pipeline-depth=2` avoids the latch (three of three runs) and also
+  roughly triples Flutter's rate during the overload (12.8 fps against 3.7).
+  What the shell is doing: in this example every frame goes through its GL
+  composite path, because each view has a rounded clip. At the default depth
+  of 1, that path waits for the previous page flip and then holds the commit
+  until shortly before the next vblank. Once latched, the flip event reaches
+  the shell about 16 ms after its vblank, so the shell commits at once, just
+  before the next vblank, and misses it. Each later flip is seen late the
+  same way, which holds Flutter at exactly 30. Why the event arrives late
+  after an overload -- the vc4 driver or the shell's event handling -- is
+  not yet known; tracked in
+  [ivi-homescreen#913](https://github.com/toyota-connected/ivi-homescreen/issues/913).
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
@@ -446,7 +458,8 @@ Most Shadertoy shaders cost per pixel, so this shortens each shader frame where
   second -- render scale and `targetFps` together.
 - **Changing it at runtime takes effect within a second** on both backends:
   the ring is rebuilt at the new size and the old buffers retired. On EGL,
-  lowering it to end an overload can leave Flutter at 30 fps; see Known gaps.
+  lowering it to end an overload can leave Flutter at 30 fps unless the shell
+  runs with `--drm-pipeline-depth=2`; see Known gaps.
 
 So set `renderScale` so that a shader frame stays well inside a refresh, then
 use `targetFps` for whatever budget remains. A view that reached its target
