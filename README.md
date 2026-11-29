@@ -381,6 +381,14 @@ display immediately afterwards.
 Apache-2.0. See `LICENSE` and `NOTICE`; parts of `native/src/` are derived from
 Toyota Connected's `maplibre_view` and carry its copyright line.
 
+The repository holds no third-party code, but the library it builds does:
+shadertoy-cxx, and the stb_image and nlohmann/json it vendors, are linked into
+`libshadertoy_view.so` statically, and so is glslang on a build that finds it.
+All are permissively licensed (MIT and BSD; glslang's generated parser is GPL-3
+with the Bison exception). Their notices are in `LICENSE` after the Apache
+text, which is where Flutter collects what it writes to a bundle's
+`NOTICES.Z`, so a bundle built from this package carries them.
+
 **Shaders are not covered by this license.** The plugin ships none. Shaders
 published on shadertoy.com are per-shader licensed and default to
 CC BY-NC-SA 3.0 — check before bundling one, and check the license of any media
