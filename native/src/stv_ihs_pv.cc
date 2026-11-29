@@ -196,11 +196,9 @@ void OnTouch(void* user_data,
   if (pointer_data == nullptr || point_count <= 0) {
     return;
   }
-  // The ABI comment reads as though pointer_data_size were the per-contact
-  // stride, but the registry passes the TOTAL length of the coordinate vector
-  // (platform_views_handler.cc hands it getRawPointerCoords().size()). Treat it
-  // as the total and derive the stride, which is correct under either reading
-  // for the single contact Shadertoy can use.
+  // pointer_data_size is the TOTAL number of doubles across all contacts, not
+  // a per-contact stride (platform_view.h says so on IhsPvCallbacks::on_touch),
+  // so the stride is derived.
   const size_t stride = pointer_data_size / static_cast<size_t>(point_count);
   if (stride < kMinCoordsPerContact) {
     return;
@@ -350,8 +348,9 @@ int ShadertoyFactory(const IhsPvCreateInfo* info,
   out_callbacks->on_touch = OnTouch;
   // accept_gesture is a no-op for this view: nothing changes when the arena
   // awards us a sequence we are already tracking. reject_gesture matters.
-  // Both are currently left unwired by the registry (kListener passes null),
-  // so the cancel touch action is what actually resets a drag today.
+  // The 3.0 registry forwards both, but nothing on the Flutter side sends them
+  // for a PlatformViewLink view (see the README), so reject_gesture is wired
+  // for a framework that someday does.
   out_callbacks->accept_gesture = nullptr;
   out_callbacks->reject_gesture = OnRejectGesture;
   out_callbacks->set_suspended = OnSetSuspended;

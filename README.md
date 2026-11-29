@@ -12,7 +12,21 @@ by Dart through native assets.
 
 ## Status
 
-Targets ivi-homescreen [`v3.0.0`][ihs-3.0] (shared ABI 1.23).
+Targets ivi-homescreen 3.0 (shared ABI 1.23): the [`v3.0.0`][ihs-3.0] release
+and the `v3.0` branch after it. The plugin-facing surface has not moved since
+the tag — `shared/` (`ihs/platform_view.h` and `libihs_shared`) is unchanged at
+`9c6dac86` (`v3.0.0-113`), and this package builds against that tree as it is.
+The runs in the table are on 3.0.0. The two DRM backends have been re-run at
+`9c6dac86` on the Raspberry Pi 5: four views each, no submit failures, clean
+exit. The two Wayland backends have not been re-run on the branch.
+
+What the branch changes is on the host side, and a view gets it without a
+rebuild: the shell now draws a platform view under the mutations Flutter wraps
+it in. `Transform.scale`, `ClipRect`, `ClipRRect`, `Opacity` and
+`FadeTransition`, rotation, mirroring and perspective all apply to the view,
+where 3.0.0 drew it upright, opaque and unclipped at its laid-out size. A view
+under an animated scale keeps one buffer size, so it is not resized every
+frame.
 
 | Backend | State |
 |---|---|
