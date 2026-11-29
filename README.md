@@ -179,6 +179,10 @@ the Vulkan producer paces on its own slot fences and `targetFps`.
 
 Known gaps:
 
+- **An expensive shader slows Flutter and the other views.** Shaders share the
+  GPU with Flutter, and a long shader frame stalls the UI for its whole length,
+  whatever `targetFps` is. Measured on a Pi 5 in
+  [Shaders share the GPU with Flutter](#shaders-share-the-gpu-with-flutter).
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
@@ -352,6 +356,54 @@ the view going blank.
 **Playlists are Dart-side**, a timer over `setShaderFile`, so cycling policy
 stays where the app can see and change it rather than behind the C ABI.
 
+## Shaders share the GPU with Flutter
+
+A view renders on its own thread, but not on its own GPU. An expensive shader
+takes frames from Flutter and from the other views, and `targetFps` limits how
+often that happens, not how long each time lasts. **Keep a single shader frame
+within one display refresh** (about 16 ms at 60 Hz), or the UI hitches every
+time the shader draws.
+
+Measured on a Raspberry Pi 5 (v3d, 1280x1440 at 60 Hz) against ivi-homescreen
+`9c6dac86`. Four 628x632 views ran, three on the example's light shaders and
+view 0 on a deliberately heavy one: a loop of sin/cos per pixel, at two costs.
+Flutter's rate is the rate the engine produced frames at, from the shell's
+vsync profile. Runs of 15 s, the first 3 s dropped.
+
+| view 0 shader | view 0 `targetFps` | other views, EGL / Vulkan | Flutter, EGL / Vulkan |
+|---|---|---|---|
+| light (baseline) | 60 | 59 / 58 fps | 59 / 60 fps |
+| heavy (27 fps uncapped) | 60 | 27 / 26 | 3.9 / 10 |
+| heavy | 20 | 59 / 59 | 21 / 30 |
+| heavy | 10 | 59 / 59 | 40 / 45 |
+| heavy | 5 | 59 / 59 | 50 / 53 |
+| heavy | 2 | 59 / 59 | 56 / 56 |
+| very heavy (5.6 fps uncapped) | 60 | 5.6 / 5.7 | 0.9 / 3.6 |
+| very heavy | 2 | 53 / 42 | 39 / 39 |
+| very heavy | 1 | 55 / 51 | 50 / 49 |
+
+What it shows:
+
+- **Uncapped, one heavy view drags everything down.** The other views fall to
+  its rate on both backends: on EGL because one engine thread renders every
+  view in turn, on Vulkan because every producer submits to the one GPU queue.
+  Flutter falls further still.
+- **Capping the heavy view frees the others.** Once its `targetFps` is below
+  what the shader can reach, the light views go back to 59 fps.
+- **Flutter gets back frames in proportion, not all of them.** It loses about
+  the GPU time the shader spends. On EGL the fit is close: each heavy frame
+  costs Flutter about two refreshes, so 60 minus twice the cap.
+- **The stalls do not shrink.** With the very heavy shader capped at 1 fps,
+  Flutter averages 50 fps but freezes for about 180 ms (EGL) or 200 ms
+  (Vulkan) once a second, each time that shader draws. A lower `targetFps`
+  spaces the hitches out; it does not make them shorter.
+
+So the per-frame cost is the number to watch: a smaller view, or a simpler
+shader, rather than a lower `targetFps`. The likely reason Flutter waits out
+each shader frame is that v3d runs GPU jobs to completion without preempting
+them. That is an inference, not something measured, and a desktop GPU that
+preempts may do better; none was tested.
+
 ## Design notes
 
 **One engine thread, N views.** Every view is a `shadertoy::GlRenderer` plus its
@@ -365,7 +417,11 @@ compositor's release fence for it has signaled, which is real backpressure; on
 an implicit-sync grant `targetFps` is the cap. The fence check is non-blocking:
 one engine thread drives every view, so a view whose buffer is still in flight
 skips the frame and retries at its next deadline rather than stalling the
-others. A suspended view (scrolled out of the scene) stops rendering entirely
+others. That keeps a view waiting on the compositor from holding up the rest;
+it does not help against a shader that is slow on the GPU, which the engine
+thread waits out like any other render (see
+[Shaders share the GPU with Flutter](#shaders-share-the-gpu-with-flutter)).
+A suspended view (scrolled out of the scene) stops rendering entirely
 and holds its clock, so its animation does not jump forward on resume.
 
 **Import, do not export.** The ring allocates each buffer with gbm and imports
