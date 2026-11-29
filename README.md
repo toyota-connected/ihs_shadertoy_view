@@ -190,8 +190,9 @@ Known gaps:
   at exactly 30 fps while every view renders at 59, even with the expensive view
   paused. Seen on a Pi 5 in ten of eleven runs. Turning off the shell's vsync
   pacing (`IVI_VSYNC_PACE=0`) or its adaptive repaint window
-  (`IVI_DRM_REPAINT_WINDOW_ADAPT=0`) does not clear it, and drm-kms-vulkan
-  recovers. The fix belongs in the shell, not this plugin. Running it with
+  (`IVI_DRM_REPAINT_WINDOW_ADAPT=0`) does not clear it, and neither does a
+  wider window (`IVI_DRM_REPAINT_WINDOW_US=12000`); drm-kms-vulkan recovers.
+  The fix belongs in the shell, not this plugin. Running it with
   `--drm-pipeline-depth=2` avoids the latch (three of three runs) and also
   roughly triples Flutter's rate during the overload (12.8 fps against 3.7).
   What the shell is doing: in this example every frame goes through its GL
@@ -202,7 +203,8 @@ Known gaps:
   before the next vblank, and misses it. Each later flip is seen late the
   same way, which holds Flutter at exactly 30. Why the event arrives late
   after an overload -- the vc4 driver or the shell's event handling -- is
-  not yet known.
+  not yet known; tracked in
+  [ivi-homescreen#913](https://github.com/toyota-connected/ivi-homescreen/issues/913).
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
