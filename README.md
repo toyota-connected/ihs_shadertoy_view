@@ -184,21 +184,22 @@ Known gaps:
   whatever `targetFps` is. `renderScale` is the control that shortens it.
   Measured on a Pi 5 in
   [Shaders share the GPU with Flutter](#shaders-share-the-gpu-with-flutter).
-- **On drm-kms-egl, shells before ivi-homescreen v3.1.0 can stay at 30 fps
+- **On drm-kms-egl, a shell without ivi-homescreen#914 can stay at 30 fps
   after a GPU overload.** After a few seconds of a shader that saturates the GPU,
   ending the load -- by pausing the view or lowering its `renderScale` -- left
   Flutter presenting at exactly 30 fps while every view rendered at 59. Seen on
   a Pi 5 in ten of eleven runs. The cause was in the shell: its page-flip
   handler removed the outgoing framebuffer with `drmModeRmFB`, and after an
   overload that call blocked for a full refresh on vc4, so each composited
-  frame missed the next vblank. Fixed in ivi-homescreen v3.1.0 by
+  frame missed the next vblank. Fixed on ivi-homescreen's `v3.0` branch, and
+  in the v3.1.0 release, by
   [ivi-homescreen#914](https://github.com/toyota-connected/ivi-homescreen/pull/914),
   which keeps one framebuffer per scanout buffer (59-60 fps after the pause,
   five of five runs); tracked in
   [ivi-homescreen#913](https://github.com/toyota-connected/ivi-homescreen/issues/913).
-  On an older shell, run with `--drm-pipeline-depth=2`, which avoids the latch
-  and also roughly triples Flutter's rate during the overload (12.8 fps
-  against 3.7).
+  The fix is not on ivi-homescreen's `main`. On a shell without it, run with
+  `--drm-pipeline-depth=2`, which avoids the latch and also roughly triples
+  Flutter's rate during the overload (12.8 fps against 3.7).
 - **No software floor.** The negotiation asks for `TEXTURE_DMABUF_IMPORT`
   without the `SOFTWARE_SHM` bit, so it can hard-fail with
   `IHS_PV_ERR_UNSUPPORTED`. That is the honest outcome — a CPU-rendered
@@ -453,7 +454,8 @@ Most Shadertoy shaders cost per pixel, so this shortens each shader frame where
 - **Changing it at runtime takes effect within a second** on both backends:
   the ring is rebuilt at the new size and the old buffers retired. On EGL,
   lowering it to end an overload could leave Flutter at 30 fps on a shell
-  older than ivi-homescreen v3.1.0; see Known gaps.
+  without ivi-homescreen#914 (it is on `v3.0` and in v3.1.0, not on `main`);
+  see Known gaps.
 
 So set `renderScale` so that a shader frame stays well inside a refresh, then
 use `targetFps` for whatever budget remains. A view that reached its target
